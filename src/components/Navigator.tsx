@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
+import { FlaskConical,
+  Bug,
   Box,
   CaseSensitive,
   ChevronRight,
@@ -15,17 +16,21 @@ import {
   Info,
   LayoutTemplate,
   ListFilter,
+  ListTodo,
   Pencil,
   RefreshCw,
   Regex,
   Replace,
   Search,
   Settings2,
+  Sparkles,
   Trash2,
   TriangleAlert,
   WholeWord,
 } from "lucide-react";
 import { keys, locale, t, tn } from "../i18n";
+import { fixWithAi } from "../lib/ai";
+import { parseMark, type MarkKind } from "../lib/marks";
 import { confirmAsk } from "../lib/dialogs";
 import { api, errorMessage, isTauri } from "../lib/ipc";
 import { getDoc } from "../lib/models";
@@ -35,6 +40,9 @@ import type { Diagnostic, Entry, GitFileStatus, SearchHit, SearchOptions } from 
 import { AppGlyph } from "./AppGlyph";
 import { FileIcon } from "./FileIcon";
 import { useMenu, type MenuEntry } from "./Menu";
+import { PackagesSection } from "./Packages";
+import { TestsPanel } from "./TestsPanel";
+import { useTests } from "../lib/tests";
 import { GIT_LETTER, SourceControl } from "./SourceControl";
 import { revealInExplorer } from "./Welcome";
 
@@ -687,7 +695,85 @@ export function IssueIcon({ severity, size = 13 }: { severity: Diagnostic["sever
   return <Info size={size} color="var(--text-3)" style={{ flex: "none", marginTop: 1 }} />;
 }
 
+interface Task {
+  path: string;
+  line: number;
+  column: number;
+  kind: MarkKind;
+  text: string;
+}
+
+const TASK_QUERY = "(//+|/\\*+|^\\s*\\*)\\s*(TODO|FIXME)\\b";
+
+function TasksSection() {
+  const project = useStore((s) => s.project)!;
+  const dirtyTick = useStore((s) => s.dirtyTick);
+  const openFile = useStore((s) => s.openFile);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [open, setOpen] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api
+        .searchProject(project.root, TASK_QUERY, { caseSensitive: true, wholeWord: false, regex: true })
+        .then((hits) => {
+          if (cancelled) return;
+          const found: Task[] = [];
+          for (const h of hits) {
+            const m = parseMark(h.text, h.line);
+            if (m && m.kind !== "mark") found.push({ path: h.path, line: h.line, column: h.column, kind: m.kind, text: m.text });
+          }
+          setTasks(found);
+        })
+        .catch(() => !cancelled && setTasks([]));
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [project.root, dirtyTick]);
+
+  return (
+    <div className="tasks">
+      <button className="tasks-head" onClick={() => setOpen(!open)}>
+        <ChevronRight size={12} className={`chev${open ? " open" : ""}`} />
+        {t("issues.tasks")}
+        {tasks && tasks.length > 0 && <span className="tasks-count">{tasks.length}</span>}
+      </button>
+      {open &&
+        (tasks && tasks.length ? (
+          tasks.map((task, i) => (
+            <div key={i} className="issue task" onClick={() => void openFile(task.path, { line: task.line, column: task.column })}>
+              {task.kind === "fixme" ? <Bug size={13} color="var(--red)" style={{ flex: "none", marginTop: 1 }} /> : <ListTodo size={13} color="var(--yellow)" style={{ flex: "none", marginTop: 1 }} />}
+              <div style={{ minWidth: 0 }}>
+                <div className="msg">
+                  <b>{task.kind.toUpperCase()}</b>
+                  {task.text ? ` ${task.text}` : ""}
+                </div>
+                <div className="loc">
+                  {relative(project.root, task.path)}:{task.line}
+                </div>
+              </div>
+            </div>
+          ))
+        ) : (
+          <div className="tasks-empty">{tasks ? t("issues.noTasks") : t("ps.loading")}</div>
+        ))}
+    </div>
+  );
+}
+
 function IssuesPanel() {
+  return (
+    <>
+      <ProblemsList />
+      <TasksSection />
+    </>
+  );
+}
+
+function ProblemsList() {
   const diagnostics = useStore((s) => s.diagnostics);
   const project = useStore((s) => s.project)!;
   const openFile = useStore((s) => s.openFile);
@@ -718,6 +804,18 @@ function IssuesPanel() {
               </div>
             )}
           </div>
+          {d.severity !== "note" && (
+            <button
+              className="icon-btn issue-ai"
+              title={t("ai.fixWithAi")}
+              onClick={(e) => {
+                e.stopPropagation();
+                void fixWithAi([d]);
+              }}
+            >
+              <Sparkles size={13} />
+            </button>
+          )}
         </div>
       ))}
     </>
@@ -730,6 +828,7 @@ export function Navigator({ width }: { width: number }) {
   const project = useStore((s) => s.project);
   const errors = useStore((s) => s.diagnostics.filter((d) => d.severity === "error").length);
   const pendingChanges = useStore((s) => s.git?.files.length ?? 0);
+  const failedTests = useTests((s) => Object.values(s.results).filter((r) => r.state === "failed").length);
   const [filter, setFilter] = useState("");
 
   return (
@@ -749,6 +848,10 @@ export function Navigator({ width }: { width: number }) {
           <TriangleAlert size={16} />
           {errors > 0 && <span className="dot">{errors}</span>}
         </button>
+        <button className={`icon-btn${tab === "tests" ? " on" : ""}`} title={`${t("nav.testsTab")} (${keys("Ctrl+6")})`} onClick={() => setNavTab("tests")}>
+          <FlaskConical size={16} />
+          {failedTests > 0 && <span className="dot">{failedTests}</span>}
+        </button>
       </div>
       <div className="nav-body">
         {!project ? (
@@ -757,12 +860,17 @@ export function Navigator({ width }: { width: number }) {
           filter ? (
             <FilteredFiles filter={filter} />
           ) : (
-            <FileTree />
+            <div className="project-pane">
+              <FileTree />
+              <PackagesSection />
+            </div>
           )
         ) : tab === "git" ? (
           <SourceControl />
         ) : tab === "search" ? (
           <SearchPanel />
+        ) : tab === "tests" ? (
+          <TestsPanel />
         ) : (
           <IssuesPanel />
         )}

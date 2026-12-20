@@ -28,6 +28,14 @@ export function relativeTime(iso: string): string {
   return rtf().format(Math.round(s / (86400 * 365)), "year");
 }
 
+export function historyTime(at: number): string {
+  const date = new Date(at);
+  const today = new Date();
+  const sameDay = date.toDateString() === today.toDateString();
+  const time = date.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return sameDay ? `${relativeTime(date.toISOString())} · ${time}` : `${date.toLocaleDateString(locale(), { day: "numeric", month: "short" })} · ${time}`;
+}
+
 export function clockTime(at: number): string {
   return new Date(at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 }

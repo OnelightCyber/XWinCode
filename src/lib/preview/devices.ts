@@ -9,14 +9,21 @@ export interface DeviceSpec {
   safeTop: number;
   safeBottom: number;
   radius: number;
-  cutout: "island" | "notch" | "none";
+  cutout: "island" | "notch" | "hole" | "under" | "none";
   chip: string;
   ram: number;
   hz: 60 | 120;
   power: number;
+  mm?: number;
+  fold?: string;
+  crease?: boolean;
 }
 
 export const DEVICES: DeviceSpec[] = [
+  { id: "iphone18promax", name: "iPhone 18 Pro Max", family: "18", inches: 6.9, width: 440, height: 956, scale: 3, safeTop: 62, safeBottom: 34, radius: 62, cutout: "island", chip: "A20 Pro", ram: 12, hz: 120, power: 1.45 },
+  { id: "iphone18pro", name: "iPhone 18 Pro", family: "18", inches: 6.3, width: 402, height: 874, scale: 3, safeTop: 62, safeBottom: 34, radius: 62, cutout: "island", chip: "A20 Pro", ram: 12, hz: 120, power: 1.45 },
+  { id: "iphoneduo", name: "iPhone Duo", family: "18", inches: 7.6, width: 626, height: 890, scale: 3, safeTop: 32, safeBottom: 20, radius: 30, cutout: "under", chip: "A20 Pro", ram: 12, hz: 120, power: 1.4, fold: "iphoneduo_cover", crease: true },
+  { id: "iphoneduo_cover", name: "iPhone Duo", family: "", inches: 5.4, width: 466, height: 678, scale: 3, safeTop: 50, safeBottom: 30, radius: 48, cutout: "hole", chip: "A20 Pro", ram: 12, hz: 120, power: 1.4 },
   { id: "iphone17promax", name: "iPhone 17 Pro Max", family: "17", inches: 6.9, width: 440, height: 956, scale: 3, safeTop: 62, safeBottom: 34, radius: 62, cutout: "island", chip: "A19 Pro", ram: 12, hz: 120, power: 1.25 },
   { id: "iphone17pro", name: "iPhone 17 Pro", family: "17", inches: 6.3, width: 402, height: 874, scale: 3, safeTop: 62, safeBottom: 34, radius: 62, cutout: "island", chip: "A19 Pro", ram: 12, hz: 120, power: 1.25 },
   { id: "iphoneair", name: "iPhone Air", family: "17", inches: 6.5, width: 420, height: 912, scale: 3, safeTop: 62, safeBottom: 34, radius: 62, cutout: "island", chip: "A19 Pro", ram: 12, hz: 120, power: 1.2 },
@@ -52,11 +59,18 @@ export const DEVICES: DeviceSpec[] = [
   { id: "ipadair11", name: "iPad Air 11-inch", family: "iPad", inches: 11, width: 820, height: 1180, scale: 2, safeTop: 24, safeBottom: 20, radius: 18, cutout: "none", chip: "M3", ram: 8, hz: 60, power: 1.7 },
   { id: "ipad", name: "iPad", family: "iPad", inches: 11, width: 820, height: 1180, scale: 2, safeTop: 24, safeBottom: 20, radius: 18, cutout: "none", chip: "A16", ram: 6, hz: 60, power: 0.8 },
   { id: "ipadmini", name: "iPad mini", family: "iPad", inches: 8.3, width: 744, height: 1133, scale: 2, safeTop: 24, safeBottom: 20, radius: 21, cutout: "none", chip: "A17 Pro", ram: 8, hz: 60, power: 0.92 },
+  { id: "watchultra3", name: "Apple Watch Ultra 3", family: "Watch", mm: 49, inches: 1.98, width: 211, height: 257, scale: 2, safeTop: 34, safeBottom: 12, radius: 58, cutout: "none", chip: "S10", ram: 2, hz: 60, power: 0.3 },
+  { id: "watchs11_46", name: "Apple Watch Series 11 (46 mm)", family: "Watch", mm: 46, inches: 1.96, width: 208, height: 248, scale: 2, safeTop: 34, safeBottom: 12, radius: 54, cutout: "none", chip: "S10", ram: 2, hz: 60, power: 0.3 },
+  { id: "watchs11_42", name: "Apple Watch Series 11 (42 mm)", family: "Watch", mm: 42, inches: 1.77, width: 187, height: 223, scale: 2, safeTop: 31, safeBottom: 11, radius: 48, cutout: "none", chip: "S10", ram: 2, hz: 60, power: 0.3 },
+  { id: "watchse3_44", name: "Apple Watch SE 3 (44 mm)", family: "Watch", mm: 44, inches: 1.78, width: 184, height: 224, scale: 2, safeTop: 31, safeBottom: 11, radius: 40, cutout: "none", chip: "S10", ram: 1, hz: 60, power: 0.28 },
+  { id: "watchse3_40", name: "Apple Watch SE 3 (40 mm)", family: "Watch", mm: 40, inches: 1.57, width: 162, height: 197, scale: 2, safeTop: 28, safeBottom: 10, radius: 34, cutout: "none", chip: "S10", ram: 1, hz: 60, power: 0.28 },
 ];
 
-export const DEFAULT_DEVICE = "iphone17pro";
+export const DEFAULT_DEVICE = "iphone18pro";
 
-export const FAMILIES = ["17", "16", "15", "14", "13", "12", "11", "SE", "iPad"];
+export const FAMILIES = ["18", "17", "16", "15", "14", "13", "12", "11", "SE", "iPad", "Watch"];
+
+export const isWatch = (d: DeviceSpec) => d.family === "Watch";
 
 export const TYPE_SIZES: [string, number][] = [
   ["xSmall", 14 / 17],
@@ -84,23 +98,30 @@ export interface Screen {
   right: number;
   landscape: boolean;
   ipad: boolean;
+  watch: boolean;
 }
+
+export const coverOf = (d: DeviceSpec): DeviceSpec | undefined => (d.fold ? DEVICES.find((x) => x.id === d.fold) : undefined);
 
 export function screenOf(d: DeviceSpec, landscape: boolean): Screen {
   const ipad = d.family === "iPad";
-  if (!landscape) return { width: d.width, height: d.height, top: d.safeTop, bottom: d.safeBottom, left: 0, right: 0, landscape, ipad };
-  if (ipad) return { width: d.height, height: d.width, top: d.safeTop, bottom: d.safeBottom, left: 0, right: 0, landscape, ipad };
+  const watch = isWatch(d);
+  if (!landscape || watch) return { width: d.width, height: d.height, top: d.safeTop, bottom: d.safeBottom, left: 0, right: 0, landscape: false, ipad, watch };
+  if (ipad || d.crease) return { width: d.height, height: d.width, top: d.safeTop, bottom: d.safeBottom, left: 0, right: 0, landscape, ipad, watch };
   const side = d.cutout === "none" ? 0 : d.safeTop;
-  return { width: d.height, height: d.width, top: 0, bottom: d.cutout === "none" ? 0 : 21, left: side, right: side, landscape, ipad };
+  return { width: d.height, height: d.width, top: 0, bottom: d.cutout === "none" ? 0 : 21, left: side, right: side, landscape, ipad, watch };
 }
 
 export function sizeClasses(d: DeviceSpec, landscape: boolean): { h: "compact" | "regular"; v: "compact" | "regular" } {
   if (d.family === "iPad") return { h: "regular", v: "regular" };
+  if (isWatch(d)) return { h: "compact", v: "compact" };
+  if (d.crease) return { h: "regular", v: "regular" };
   if (!landscape) return { h: "compact", v: "regular" };
   return { h: d.width >= 414 ? "regular" : "compact", v: "compact" };
 }
 
 export function frameOf(d: DeviceSpec, screen: Screen): { width: number; height: number } {
+  if (screen.watch) return { width: screen.width + 44, height: screen.height + 28 };
   if (d.cutout === "none" && !screen.ipad) return screen.landscape ? { width: screen.width + 128, height: screen.height + 28 } : { width: screen.width + 28, height: screen.height + 128 };
   const pad = screen.ipad ? 36 : 24;
   return { width: screen.width + pad, height: screen.height + pad };

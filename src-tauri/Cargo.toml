@@ -1,12 +1,12 @@
 [package]
 name = "xwincode"
-version = "2.1.0"
+version = "2.2.0"
 description = "XWinCode, an Xcode-style Swift IDE for Windows"
 authors = ["OnelightCyber"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/OnelightCyber/XWinCode"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.94.1"
 
 [lib]
 name = "xwincode_lib"
@@ -23,6 +23,7 @@ tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+png = "0.18"
 sys-locale = "0.3"
 tokio = { version = "1", features = ["process", "io-util", "net", "rt-multi-thread", "macros", "sync", "time"] }
 plist = "1"
@@ -37,6 +38,11 @@ hkdf = "0.12"
 hmac = "0.12"
 sha2 = "0.10"
 getrandom = "0.2"
+schemars = "1.2.3"
+anthropic = { version = "0.3", features = ["schemars"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
+futures-util = "0.3"
+dunce = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

@@ -21,6 +21,92 @@ let package = Package(
 )
 `,
   [`${ROOT}\\xtool.yml`]: "version: 1\nbundleID: com.example.HelloApp\n",
+  [`${ROOT}\\Sources\\HelloApp\\Localizable.xcstrings`]: `{
+  "sourceLanguage": "en",
+  "strings": {
+    "Built on Windows with XWinCode": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créé sous Windows avec XWinCode"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit XWinCode unter Windows erstellt"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Windows 上の XWinCode で作成"
+          }
+        }
+      }
+    },
+    "Tapped %lld times": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touché %lld fois"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-mal getippt"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 回タップしました"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
+`,
+  [`${ROOT}\\Tests\\HelloAppTests\\CalculatorTests.swift`]: `import XCTest
+@testable import HelloApp
+
+final class CalculatorTests: XCTestCase {
+    func testAddition() {
+        XCTAssertEqual(2 + 2, 4)
+    }
+
+    func testDivision() {
+        XCTAssertEqual(10 / 3, 3)
+    }
+
+    func testRounding() {
+        XCTAssertEqual((2.5).rounded(), 2)
+    }
+}
+`,
+  [`${ROOT}\\Tests\\HelloAppTests\\TaskStoreTests.swift`]: `import Testing
+@testable import HelloApp
+
+@Suite struct TaskStoreTests {
+    @Test("Adding a task stores it")
+    func addTask() {
+        #expect([1, 2].count == 2)
+    }
+
+    @Test func completeTask() {
+        #expect(true)
+    }
+}
+
+@Test func appLaunches() {
+    #expect(1 + 1 == 2)
+}
+`,
   [`${ROOT}\\.gitignore`]: "/.build\n/xtool\n",
   [`${ROOT}\\Sources\\HelloApp\\HelloAppApp.swift`]: `import SwiftUI
 
@@ -198,6 +284,7 @@ let settings: Settings = {
   indentGuides: true,
   stickyScroll: true,
   smoothCaret: true,
+  inlineBlame: true,
   cursorStyle: "line",
   formatOnSave: true,
   terminalShell: "auto",
@@ -210,7 +297,66 @@ let settings: Settings = {
   warmWsl: true,
   iosConnection: "auto",
   autoUpdate: false,
+  aiProvider: "claude",
+  aiModels: { claude: "claude-opus-5-5" },
+  aiLocalUrl: "http://localhost:11434/v1",
+  aiCustomUrl: "",
+  aiEffort: "high",
+  shortcuts: {},
 };
+
+const aiKeys = { keys: [] as string[], claudeEnv: false };
+const aiRuns = new Map<string, { cancelled: boolean }>();
+const mockHistory = new Map<string, { time: number; text: string }[]>();
+const mockPackages: { identity: string; name: string; location: string; requirement: string; version: string | null }[] = [
+  { identity: "swift-collections", name: "swift-collections", location: "https://github.com/apple/swift-collections", requirement: 'from: "1.1.0"', version: "1.1.4" },
+];
+const repoName = (url: string) => (url.replace(/[\\/]+$/, "").split(/[\\/:]/).pop() ?? url).replace(/\.git$/, "");
+const suggestProduct = (url: string) => {
+  const name = repoName(url);
+  const base = name.replace(/^swift-/, "");
+  if (!/[-_]/.test(base) && !name.startsWith("swift-")) return base;
+  return base
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((p) => p[0].toUpperCase() + p.slice(1))
+    .join("");
+};
+
+async function simulateAi(request: { chat: string; root: string; text: string }) {
+  const run = { cancelled: false };
+  aiRuns.set(request.chat, run);
+  const chat = request.chat;
+  const emit = (payload: Record<string, unknown>) => !run.cancelled && mockEmit("ai://event", { chat, ...payload });
+  const say = async (text: string) => {
+    for (const part of text.match(/.{1,14}/gs) ?? []) {
+      if (run.cancelled) return;
+      emit({ kind: "text", text: part });
+      await delay(18);
+    }
+  };
+  await delay(120);
+  for (const part of ["The user wants ", "a counter that ", "can be reset."]) {
+    emit({ kind: "thinking", text: part });
+    await delay(40);
+  }
+  emit({ kind: "tool", name: "read", detail: "Sources/HelloApp/ContentView.swift" });
+  await delay(120);
+  emit({ kind: "tool", name: "search", detail: "taps" });
+  await delay(120);
+  await say("I read `ContentView.swift`. The counter only goes up, so I added a **Reset** button next to it:\n\n- it sets `taps` back to 0\n- it is disabled while the count is 0\n\n");
+  const path = `${ROOT}\\Sources\\HelloApp\\ContentView.swift`;
+  const original = files[path] ?? "";
+  const proposed = original.replace(
+    /(\n\s*)(Button\()/,
+    `$1Button("Reset") { taps = 0 }$1    .disabled(taps == 0)$1$2`,
+  );
+  emit({ kind: "edit", path, original, proposed: proposed === original ? original + "\n// reset\n" : proposed });
+  emit({ kind: "edit", path: `${ROOT}\\Sources\\HelloApp\\Counter.swift`, original: null, proposed: "import Observation\n\n@Observable\nfinal class Counter {\n    var value = 0\n\n    func reset() {\n        value = 0\n    }\n}\n" });
+  await say("Apply the change, then run the app with `Ctrl+R`:\n\n```swift\nButton(\"Reset\") { taps = 0 }\n```\n");
+  if (!run.cancelled) emit({ kind: "done", stop: "end", model: "claude-opus-5-5", usage: { input: 5210, output: 418, cacheRead: 4096, cacheWrite: 1100 } });
+  aiRuns.delete(chat);
+}
 
 function children(dir: string): Entry[] {
   const seen = new Map<string, Entry>();
@@ -251,6 +397,7 @@ const repo = {
   branches: ["main", "feature/widgets"],
   ahead: 1,
   staged: new Set<string>(),
+  stashes: [] as { message: string; time: number; files: Record<string, string | undefined> }[],
   committed: { ...files } as Record<string, string>,
   log: [
     { hash: "4f2a9c1e77aa", short: "4f2a9c1", subject: "Add the tasks screen", author: "Dev", time: Math.floor(Date.now() / 1000) - 5400 },
@@ -286,7 +433,7 @@ export function mockOn(event: string, handler: Handler): () => void {
   return () => set.delete(handler);
 }
 
-function mockEmit(event: string, payload: unknown) {
+export function mockEmit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((h) => h(payload));
 }
 
@@ -297,7 +444,55 @@ let logSession = 0;
 let previewSession = 0;
 let previewTimer: ReturnType<typeof setInterval> | null = null;
 
-async function simulateBuild(action: string) {
+const MOCK_TESTS: { id: string; lines: string[] }[] = [
+  { id: "HelloAppTests.CalculatorTests/testAddition", lines: ["Test Case 'CalculatorTests.testAddition' started", "Test Case 'CalculatorTests.testAddition' passed (0.002 seconds)"] },
+  { id: "HelloAppTests.CalculatorTests/testDivision", lines: ["Test Case 'CalculatorTests.testDivision' started", "Test Case 'CalculatorTests.testDivision' passed (0.001 seconds)"] },
+  {
+    id: "HelloAppTests.CalculatorTests/testRounding",
+    lines: [
+      "Test Case 'CalculatorTests.testRounding' started",
+      `${ROOT}\\Tests\\HelloAppTests\\CalculatorTests.swift:14: error: CalculatorTests.testRounding : XCTAssertEqual failed: ("3.0") is not equal to ("2.0")`,
+      "Test Case 'CalculatorTests.testRounding' failed (0.004 seconds)",
+    ],
+  },
+  { id: "HelloAppTests.TaskStoreTests/addTask()", lines: ['◇ Test "Adding a task stores it" started.', '✔ Test "Adding a task stores it" passed after 0.001 seconds.'] },
+  { id: "HelloAppTests.TaskStoreTests/completeTask()", lines: ["◇ Test completeTask() started.", "✔ Test completeTask() passed after 0.001 seconds."] },
+  { id: "HelloAppTests.appLaunches()", lines: ["◇ Test appLaunches() started.", "✔ Test appLaunches() passed after 0.002 seconds."] },
+];
+
+let mirrorSeq = 0;
+let mirrorActive = 0;
+
+async function mockMirror(id: number) {
+  let tick = 0;
+  await delay(700);
+  while (mirrorActive === id) {
+    const c = document.createElement("canvas");
+    c.width = 390;
+    c.height = 844;
+    const g = c.getContext("2d")!;
+    const bg = g.createLinearGradient(0, 0, 0, 844);
+    bg.addColorStop(0, "#1c3d7a");
+    bg.addColorStop(1, "#0b1020");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 390, 844);
+    g.fillStyle = "#fff";
+    g.font = "600 17px sans-serif";
+    g.textAlign = "center";
+    g.fillText("9:41", 70, 34);
+    g.font = "700 30px sans-serif";
+    g.fillText("HelloApp", 195, 400);
+    g.font = "17px sans-serif";
+    g.fillText(`Tapped ${tick} times`, 195, 440);
+    g.fillRect(128, 830, 134, 5);
+    mockEmit("mirror://frame", { id, data: c.toDataURL("image/png").split(",")[1] });
+    tick++;
+    await delay(1000);
+  }
+  mockEmit("mirror://end", { id, error: null });
+}
+
+async function simulateBuild(action: string, filter?: string) {
   const id = ++taskId;
   const label = action === "run" ? "Running HelloApp on the iPhone" : "Building HelloApp";
   mockEmit("task://start", { taskId: id, label, command: `xtool dev ${action === "run" ? "run" : "build"} -c debug` });
@@ -315,6 +510,10 @@ async function simulateBuild(action: string) {
   if (action === "run") {
     lines.push("Installing to device: iPhone (udid: 00008110-000A1B2C3D4E5F60)", "[Signing] 100%", "[Installing] 100%", "[Verifying] 100%");
   }
+  if (action === "test") {
+    const re = filter ? new RegExp(filter) : null;
+    for (const test of MOCK_TESTS) if (!re || re.test(test.id)) lines.push(...test.lines);
+  }
   for (const line of lines) {
     await delay(220);
     mockEmit("task://output", { taskId: id, stream: "stdout", lines: [line] });
@@ -330,7 +529,8 @@ async function simulateBuild(action: string) {
       });
     }
   }
-  mockEmit("task://exit", { taskId: id, code: 0, success: true, cancelled: false, durationMs: 4120 });
+  const failed = lines.some((l) => /\bfailed \(/.test(l));
+  mockEmit("task://exit", { taskId: id, code: failed ? 1 : 0, success: !failed, cancelled: false, durationMs: 4120 });
 }
 
 async function simulateDeviceLog(session: number) {
@@ -353,6 +553,31 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
   switch (cmd) {
     case "get_settings":
       return r(structuredClone(settings));
+    case "ai_keys":
+      return r({ keys: [...aiKeys.keys], claudeEnv: aiKeys.claudeEnv });
+    case "ai_set_key":
+      aiKeys.keys = aiKeys.keys.filter((k) => k !== a.provider).concat(a.key.trim() ? [a.provider] : []);
+      return r(undefined);
+    case "ai_models":
+      return r(
+        ({
+          local: ["llama3.3:70b", "qwen3-coder:30b"],
+          gemini: ["gemini-2.5-flash", "gemini-2.5-pro"],
+          mistral: ["codestral-latest", "devstral-medium-latest", "mistral-large-latest"],
+          deepseek: ["deepseek-chat", "deepseek-reasoner"],
+        } as Record<string, string[]>)[a.provider] ?? ["gpt-5.1", "gpt-5.1-mini"],
+      );
+    case "ai_send":
+      if (aiRuns.has(a.request.chat)) throw "The assistant is still answering.";
+      void simulateAi(a.request);
+      return r(undefined);
+    case "ai_cancel":
+    case "ai_reset": {
+      const run = aiRuns.get(a.chat);
+      if (run) run.cancelled = true;
+      aiRuns.delete(a.chat);
+      return r(undefined);
+    }
     case "save_settings":
       settings = a.settings;
       return r(undefined);
@@ -408,9 +633,21 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case "read_text_file":
       if (!(a.path in files)) throw "File not found";
       return r(files[a.path]);
-    case "write_text_file":
+    case "write_text_file": {
+      const list = mockHistory.get(a.path) ?? [];
+      if (!list.length && files[a.path] !== undefined && files[a.path] !== a.contents) list.unshift({ time: Date.now() - 3600_000, text: files[a.path] });
+      if (list[0]?.text !== a.contents) list.unshift({ time: Math.max(Date.now(), (list[0]?.time ?? 0) + 1), text: a.contents });
+      mockHistory.set(a.path, list.slice(0, 50));
       files[a.path] = a.contents;
       return r(undefined);
+    }
+    case "history_list":
+      return r((mockHistory.get(a.path) ?? []).map((e) => ({ id: String(e.time), time: e.time, size: e.text.length })));
+    case "history_read": {
+      const hit = (mockHistory.get(a.path) ?? []).find((e) => String(e.time) === a.id);
+      if (!hit) throw "This version is no longer in the local history.";
+      return r(hit.text);
+    }
     case "create_file":
       files[a.path] = "";
       return r(undefined);
@@ -504,6 +741,68 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r("ok");
     case "git_log":
       return r(repo.log.slice(0, a.limit));
+    case "git_blame": {
+      const before = (repo.committed[a.path] ?? "").split("\n");
+      const first = repo.log[repo.log.length - 1];
+      const commits = [
+        { hash: first.hash.padEnd(40, "0"), author: "Dev", time: first.time, summary: first.subject },
+        { hash: "0".repeat(40), author: "Not Committed Yet", time: Math.floor(Date.now() / 1000), summary: "" },
+      ];
+      return r({ commits, lines: String(a.contents ?? files[a.path] ?? "").split("\n").map((l, i) => (before[i] === l ? 0 : 1)) });
+    }
+    case "package_info":
+      return r({
+        manifest: true,
+        resolved: mockPackages.some((p) => p.version),
+        targets: ["HelloApp"],
+        dependencies: [
+          ...mockPackages.map((p) => ({ ...p, local: false, direct: true, branch: null, revision: p.version ? "671108c96644956dddcd89dd59c203dcdb36cec7" : null })),
+          { identity: "swift-numerics", name: "swift-numerics", location: "https://github.com/apple/swift-numerics", local: false, direct: false, requirement: "", version: "1.0.2", branch: null, revision: "e0ec0f5f3af6f3e4d5e7a35e2cde26b1fe6a1d8b" },
+        ],
+      });
+    case "package_add": {
+      const req = a.request as { url: string; rule: string; value: string };
+      if (!/^(https?:\/\/|git@|ssh:\/\/)\S+$/.test(req.url.trim())) throw "Enter the package's Git URL, like https://github.com/apple/swift-collections.";
+      const identity = repoName(req.url.trim()).toLowerCase();
+      if (mockPackages.some((p) => p.identity === identity)) throw "This package is already a dependency.";
+      const requirement = req.rule === "minor" ? `.upToNextMinor(from: "${req.value}")` : `${req.rule}: "${req.value}"`;
+      mockPackages.push({ identity, name: repoName(req.url.trim()), location: req.url.trim(), requirement, version: null });
+      return r(undefined);
+    }
+    case "package_remove": {
+      const i = mockPackages.findIndex((p) => p.identity === a.identity);
+      if (i < 0) throw "This package isn't in Package.swift.";
+      mockPackages.splice(i, 1);
+      return r(undefined);
+    }
+    case "package_suggest":
+      return r(suggestProduct(String(a.url)));
+    case "git_stashes":
+      return r(repo.stashes.map((s, index) => ({ index, message: s.message, time: s.time })));
+    case "git_stash": {
+      if (a.op === "push") {
+        const changed = repoFiles();
+        if (!changed.length) return r(undefined);
+        const snapshot: Record<string, string | undefined> = {};
+        for (const f of changed) {
+          snapshot[f.path] = files[f.path];
+          if (repo.committed[f.path] === undefined) delete files[f.path];
+          else files[f.path] = repo.committed[f.path];
+        }
+        repo.staged.clear();
+        repo.stashes.unshift({ message: String(a.message || `WIP on ${repo.branch}`), time: Math.floor(Date.now() / 1000), files: snapshot });
+        return r(undefined);
+      }
+      const stash = repo.stashes[a.index];
+      if (!stash) throw "That stash no longer exists.";
+      if (a.op !== "drop")
+        for (const [path, text] of Object.entries(stash.files)) {
+          if (text === undefined) delete files[path];
+          else files[path] = text;
+        }
+      if (a.op !== "apply") repo.stashes.splice(a.index, 1);
+      return r(undefined);
+    }
     case "search_project": {
       const re = mockPattern(String(a.query), a.options, "");
       const hits: { path: string; line: number; column: number; text: string }[] = [];
@@ -576,6 +875,15 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case "device_app_action":
       await delay(500);
       return r("ok");
+    case "mirror_start": {
+      const id = ++mirrorSeq;
+      mirrorActive = id;
+      void mockMirror(id);
+      return r(id);
+    }
+    case "mirror_stop":
+      if (mirrorActive === a.id) mirrorActive = 0;
+      return r(null);
     case "iphone_screenshot":
       await delay(900);
       return r(`C:\\Users\\dev\\Pictures\\XWinCode\\${a.name} 2026-10-08 at 18.48.29.png`);
@@ -597,7 +905,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       projectConfig = { ...a.config, icon: projectConfig.icon };
       return r(undefined);
     case "start_build":
-      void simulateBuild(a.request.action);
+      void simulateBuild(a.request.action, a.request.filter);
       return r(taskId);
     case "stop_task":
       return r(true);

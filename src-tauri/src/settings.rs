@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,7 @@ pub struct Settings {
     pub indent_guides: bool,
     pub sticky_scroll: bool,
     pub smooth_caret: bool,
+    pub inline_blame: bool,
     pub cursor_style: String,
     pub format_on_save: bool,
 
@@ -55,6 +57,14 @@ pub struct Settings {
     pub warm_wsl: bool,
     pub ios_connection: String,
     pub auto_update: bool,
+
+    pub ai_provider: String,
+    pub ai_models: BTreeMap<String, String>,
+    pub ai_local_url: String,
+    pub ai_custom_url: String,
+    pub ai_effort: String,
+
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -84,6 +94,7 @@ impl Default for Settings {
             indent_guides: true,
             sticky_scroll: true,
             smooth_caret: true,
+            inline_blame: true,
             cursor_style: "line".into(),
             format_on_save: true,
             terminal_shell: "auto".into(),
@@ -96,6 +107,12 @@ impl Default for Settings {
             warm_wsl: true,
             ios_connection: "auto".into(),
             auto_update: true,
+            ai_provider: "claude".into(),
+            ai_models: BTreeMap::from([("claude".to_string(), "claude-opus-5-5".to_string())]),
+            ai_local_url: "http://localhost:11434/v1".into(),
+            ai_custom_url: String::new(),
+            ai_effort: "high".into(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }

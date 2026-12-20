@@ -457,5 +457,20 @@
     "json": [
       "\"geometry\":true"
     ]
+  },
+  "T49_Directives": {
+    "expect": [
+      "on-ios",
+      "debug-build",
+      "uikit-device",
+      "member-ios"
+    ],
+    "absent": [
+      "on-watch",
+      "on-other",
+      "never",
+      "nested-never",
+      "member-other"
+    ]
   }
 }

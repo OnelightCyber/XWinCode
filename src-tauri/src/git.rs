@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::AppHandle;
+use tokio::io::AsyncWriteExt;
 
 use crate::{env, project, trust};
 
@@ -54,6 +55,30 @@ pub struct GitCommit {
     pub time: i64,
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameCommit {
+    pub hash: String,
+    pub author: String,
+    pub time: i64,
+    pub summary: String,
+}
+
+#[derive(Serialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Blame {
+    pub commits: Vec<BlameCommit>,
+    pub lines: Vec<u32>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStash {
+    pub index: u32,
+    pub message: String,
+    pub time: i64,
+}
+
 struct Output {
     ok: bool,
     stdout: Vec<u8>,
@@ -96,6 +121,14 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_with(root, args, timeout_secs, None).await
+}
+
+async fn run_with<I, S>(root: &str, args: I, timeout_secs: u64, input: Option<&[u8]>) -> Result<Output, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let git = env::which("git").ok_or_else(|| t!("err.gitMissing"))?;
     let mut cmd = env::command(git);
     cmd.current_dir(root)
@@ -104,9 +137,19 @@ where
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_MERGE_AUTOEDIT", "no")
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    match tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await {
+    let work = async {
+        let mut child = cmd.spawn()?;
+        if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(data).await?;
+            stdin.shutdown().await?;
+        }
+        child.wait_with_output().await
+    };
+    match tokio::time::timeout(Duration::from_secs(timeout_secs), work).await {
         Ok(Ok(out)) => Ok(Output { ok: out.status.success(), stdout: out.stdout, stderr: String::from_utf8_lossy(&out.stderr).to_string() }),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err(t!("err.timeout")),
@@ -407,6 +450,122 @@ async fn log_of(root: &str, limit: u32) -> Result<Vec<GitCommit>, String> {
         .collect())
 }
 
+fn is_hash(text: &str) -> bool {
+    (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_blame(raw: &[u8]) -> Blame {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = Blame::default();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut current: Option<usize> = None;
+    for line in text.split('\n') {
+        if line.starts_with('\t') {
+            if let Some(i) = current {
+                out.lines.push(i as u32);
+            }
+            continue;
+        }
+        let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
+        if is_hash(head) {
+            let commits = &mut out.commits;
+            let i = *index.entry(head.to_string()).or_insert_with(|| {
+                commits.push(BlameCommit { hash: head.to_string(), author: String::new(), time: 0, summary: String::new() });
+                commits.len() - 1
+            });
+            current = Some(i);
+            continue;
+        }
+        let Some(i) = current else { continue };
+        let commit = &mut out.commits[i];
+        match head {
+            "author" => commit.author = rest.to_string(),
+            "author-time" => commit.time = rest.trim().parse().unwrap_or(0),
+            "summary" => commit.summary = rest.to_string(),
+            _ => {}
+        }
+    }
+    out
+}
+
+async fn blame_of(root: &str, path: &str, contents: Option<&str>) -> Result<Option<Blame>, String> {
+    if !has_head(root).await {
+        return Ok(None);
+    }
+    let spec = relative(root, path)?;
+    let out = match contents {
+        Some(text) if text.len() > MAX_BLOB => return Ok(None),
+        Some(text) => run_with(root, ["blame", "--porcelain", "--contents", "-", "--", spec.as_str()], 30, Some(text.as_bytes())).await?,
+        None => run(root, ["blame", "--porcelain", "--", spec.as_str()], 30).await?,
+    };
+    Ok(out.ok.then(|| parse_blame(&out.stdout)))
+}
+
+fn stash_message(subject: &str) -> String {
+    match subject.strip_prefix("On ").and_then(|rest| rest.split_once(": ")) {
+        Some((_, message)) => message.to_string(),
+        None => subject.to_string(),
+    }
+}
+
+fn parse_stashes(text: &str) -> Vec<GitStash> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\u{1f}').collect();
+            if fields.len() != 3 {
+                return None;
+            }
+            let index = fields[0].strip_prefix("stash@{")?.strip_suffix('}')?.parse().ok()?;
+            Some(GitStash { index, message: stash_message(fields[1]), time: fields[2].trim().parse().unwrap_or(0) })
+        })
+        .collect()
+}
+
+async fn stashes_of(root: &str) -> Result<Vec<GitStash>, String> {
+    if !has_head(root).await {
+        return Ok(Vec::new());
+    }
+    let out = run(root, ["stash", "list", "--format=%gd%x1f%gs%x1f%ct"], 20).await?.check()?;
+    Ok(parse_stashes(&out.text()))
+}
+
+async fn stash_run(root: &str, op: &str, index: Option<u32>, message: &str) -> Result<(), String> {
+    match op {
+        "push" => {
+            let message = message.trim();
+            let mut args = vec!["stash", "push", "-u"];
+            if !message.is_empty() {
+                args.extend(["-m", message]);
+            }
+            run(root, args, 60).await?.check().map(|_| ())
+        }
+        "apply" | "pop" | "drop" => {
+            let index = index.ok_or_else(|| t!("err.gitFailed"))?;
+            let name = format!("stash@{{{index}}}");
+            run(root, ["stash", op, "-q", name.as_str()], 60).await?.check().map(|_| ())
+        }
+        _ => Err(t!("err.gitFailed")),
+    }
+}
+
+#[tauri::command]
+pub async fn git_blame(app: AppHandle, root: String, path: String, contents: Option<String>) -> Result<Option<Blame>, String> {
+    trust::require(&app, &root)?;
+    blame_of(&root, &path, contents.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn git_stashes(app: AppHandle, root: String) -> Result<Vec<GitStash>, String> {
+    trust::require(&app, &root)?;
+    stashes_of(&root).await
+}
+
+#[tauri::command]
+pub async fn git_stash(app: AppHandle, root: String, op: String, index: Option<u32>, message: String) -> Result<(), String> {
+    trust::require(&app, &root)?;
+    stash_run(&root, &op, index, &message).await
+}
+
 #[tauri::command]
 pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatus, String> {
     if env::which("git").is_none() {
@@ -514,6 +673,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_blame_porcelain() {
+        let a = "a".repeat(40);
+        let z = "0".repeat(40);
+        let raw = format!("{a} 1 1 2\nauthor Ada\nauthor-mail <a@b>\nauthor-time 1700000000\nsummary First commit\nfilename A.swift\n\tlet a = 1\n{a} 2 2\n\tlet b = 2\n{z} 3 3 1\nauthor Not Committed Yet\nauthor-time 1800000000\nsummary Version of A.swift from -\nfilename A.swift\n\tlet c = 3\n");
+        let blame = parse_blame(raw.as_bytes());
+        assert_eq!(blame.lines, vec![0, 0, 1]);
+        assert_eq!(blame.commits[0], BlameCommit { hash: a, author: "Ada".into(), time: 1_700_000_000, summary: "First commit".into() });
+        assert_eq!(blame.commits[1].hash, z);
+    }
+
+    #[test]
+    fn parses_stash_list() {
+        let list = parse_stashes("stash@{0}\u{1f}On main: try idea\u{1f}1700000000\nstash@{1}\u{1f}WIP on main: 1234567 Subject\u{1f}1690000000\nbroken");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0], GitStash { index: 0, message: "try idea".into(), time: 1_700_000_000 });
+        assert_eq!(list[1].message, "WIP on main: 1234567 Subject");
+    }
+
+    #[test]
     fn rejects_unsafe_branch_names() {
         assert!(valid_branch("feature/login"));
         assert!(valid_branch("fix-42"));
@@ -570,6 +748,26 @@ mod tests {
         assert_eq!(changed.files[0].status, "modified");
         discard_paths(&root, std::slice::from_ref(&file)).await.unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n"), "let a = 1\n");
+
+        let blame = blame_of(&root, &file, None).await.unwrap().unwrap();
+        assert_eq!(blame.lines.len(), 1);
+        assert_eq!(blame.commits[blame.lines[0] as usize].summary, "First commit");
+        let live = blame_of(&root, &file, Some("let a = 1\nlet b = 2\n")).await.unwrap().unwrap();
+        assert_eq!(live.lines.len(), 2);
+        assert!(live.commits[live.lines[1] as usize].hash.bytes().all(|b| b == b'0'));
+
+        let read = || std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        std::fs::write(&file, "let a = 3\n").unwrap();
+        stash_run(&root, "push", None, "try idea").await.unwrap();
+        assert_eq!(read(), "let a = 1\n");
+        let stashes = stashes_of(&root).await.unwrap();
+        assert_eq!(stashes.len(), 1);
+        assert_eq!(stashes[0].message, "try idea");
+        stash_run(&root, "pop", Some(0), "").await.unwrap();
+        assert_eq!(read(), "let a = 3\n");
+        assert!(stashes_of(&root).await.unwrap().is_empty());
+        assert!(stash_run(&root, "drop", None, "").await.is_err());
+        discard_paths(&root, std::slice::from_ref(&file)).await.unwrap();
 
         switch_to(&root, "feature/test", true).await.unwrap();
         let branches = branches_of(&root).await.unwrap();

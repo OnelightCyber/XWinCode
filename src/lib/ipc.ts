@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AiKeyStatus,
+  AiProvider,
+  HistoryEntry,
+  AiRequest,
   BuildAction,
   Configuration,
   Destination,
@@ -9,7 +13,11 @@ import type {
   Diagnostic,
   Entry,
   GitBranch,
+  GitBlame,
   GitCommit,
+  GitStash,
+  PackageInfo,
+  PackageRule,
   GitStatus,
   InstallRecord,
   ProjectConfig,
@@ -32,6 +40,8 @@ export const api = {
   readDir: (path: string) => call<Entry[]>("read_dir", { path }),
   readTextFile: (path: string) => call<string>("read_text_file", { path }),
   writeTextFile: (path: string, contents: string) => call<void>("write_text_file", { path, contents }),
+  historyList: (path: string) => call<HistoryEntry[]>("history_list", { path }),
+  historyRead: (path: string, id: string) => call<string>("history_read", { path, id }),
   createFile: (path: string) => call<void>("create_file", { path }),
   createDir: (path: string) => call<void>("create_dir", { path }),
   renamePath: (from: string, to: string) => call<void>("rename_path", { from, to }),
@@ -58,6 +68,13 @@ export const api = {
   gitSwitch: (root: string, name: string, create: boolean) => call<void>("git_switch", { root, name, create }),
   gitSync: (root: string, op: "fetch" | "pull" | "push") => call<string>("git_sync", { root, op }),
   gitLog: (root: string, limit: number) => call<GitCommit[]>("git_log", { root, limit }),
+  gitBlame: (root: string, path: string, contents: string | null) => call<GitBlame | null>("git_blame", { root, path, contents }),
+  packageInfo: (root: string) => call<PackageInfo>("package_info", { root }),
+  packageAdd: (root: string, request: { url: string; rule: PackageRule; value: string; product: string; target: string }) => call<void>("package_add", { root, request }),
+  packageRemove: (root: string, identity: string) => call<void>("package_remove", { root, identity }),
+  packageSuggest: (url: string) => call<string>("package_suggest", { url }),
+  gitStashes: (root: string) => call<GitStash[]>("git_stashes", { root }),
+  gitStash: (root: string, op: "push" | "apply" | "pop" | "drop", index: number | null, message: string) => call<void>("git_stash", { root, op, index, message }),
 
   createProject: (options: { template: string; name: string; organizationId: string; location: string }) =>
     call<ProjectInfo>("create_project", { options }),
@@ -74,6 +91,8 @@ export const api = {
   previewSend: (message: string) => call<void>("preview_send", { message }),
   previewDisconnect: () => call<void>("preview_disconnect"),
   iphoneScreenshot: (udid: string, name: string, os: string | null) => call<string>("iphone_screenshot", { udid, name, os }),
+  mirrorStart: (udid: string, os: string | null) => call<number>("mirror_start", { udid, os }),
+  mirrorStop: (id: number) => call<void>("mirror_stop", { id }),
   dapStart: (root: string) => call<{ session: number; program: string }>("dap_start", { root }),
   dapSend: (message: string) => call<void>("dap_send", { message }),
   dapStop: () => call<void>("dap_stop"),
@@ -101,7 +120,7 @@ export const api = {
     call<InstallRecord>("record_install", { udid, deviceName, projectRoot, appPath }),
   forgetInstall: (udid: string, bundleId: string) => call<void>("forget_install", { udid, bundleId }),
 
-  startBuild: (request: { root: string; action: BuildAction; configuration: Configuration; destination: Destination }) =>
+  startBuild: (request: { root: string; action: BuildAction; configuration: Configuration; destination: Destination; filter?: string }) =>
     call<number>("start_build", { request }),
   installApp: (udid: string, path: string) => call<number>("install_app", { udid, path }),
   lspStart: (root: string) => call<{ mode: string; server: string }>("lsp_start", { root }),
@@ -118,6 +137,12 @@ export const api = {
   setUiScale: (percent: number) => call<void>("set_ui_scale", { percent }),
   systemTheme: () => call<"dark" | "light">("system_theme"),
   stopTask: () => call<boolean>("stop_task"),
+  aiKeys: () => call<AiKeyStatus>("ai_keys"),
+  aiSetKey: (provider: AiProvider, key: string) => call<void>("ai_set_key", { provider, key }),
+  aiModels: (provider: AiProvider, url: string | null) => call<string[]>("ai_models", { provider, url }),
+  aiSend: (request: AiRequest) => call<void>("ai_send", { request }),
+  aiCancel: (chat: string) => call<void>("ai_cancel", { chat }),
+  aiReset: (chat: string) => call<void>("ai_reset", { chat }),
   sendTaskInput: (text: string) => call<void>("send_task_input", { text }),
 };
 

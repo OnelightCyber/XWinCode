@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const ts = require("typescript");
 
 const out = mkdtempSync(join(tmpdir(), "xwincode-preview-"));
-for (const name of ["lexer", "parser", "values", "types", "geometry", "swiftui", "runtime"]) {
+for (const name of ["lexer", "directives", "parser", "values", "types", "geometry", "swiftui", "runtime"]) {
   const source = readFileSync(join(root, "src", "lib", "preview", `${name}.ts`), "utf8");
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   writeFileSync(join(out, `${name}.js`), outputText);

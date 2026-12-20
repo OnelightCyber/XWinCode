@@ -100,53 +100,15 @@ fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-#[cfg(windows)]
 mod sealed {
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
-
     const ENTROPY: &[u8] = b"xwincode preview pairing";
 
-    fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
-        CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 }
-    }
-
-    fn run(data: &[u8], protect: bool) -> Option<Vec<u8>> {
-        let input = blob(data);
-        let entropy = blob(ENTROPY);
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        unsafe {
-            let ok = if protect {
-                CryptProtectData(&input, std::ptr::null(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-            } else {
-                CryptUnprotectData(&input, std::ptr::null_mut(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-            };
-            if ok == 0 || out.pbData.is_null() {
-                return None;
-            }
-            let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-            LocalFree(out.pbData.cast());
-            Some(bytes)
-        }
-    }
-
     pub fn seal(data: &[u8]) -> Option<Vec<u8>> {
-        run(data, true)
+        crate::sealed::seal(data, ENTROPY)
     }
 
     pub fn open(data: &[u8]) -> Option<Vec<u8>> {
-        run(data, false)
-    }
-}
-
-#[cfg(not(windows))]
-mod sealed {
-    pub fn seal(data: &[u8]) -> Option<Vec<u8>> {
-        Some(data.to_vec())
-    }
-
-    pub fn open(data: &[u8]) -> Option<Vec<u8>> {
-        Some(data.to_vec())
+        crate::sealed::open(data, ENTROPY)
     }
 }
 

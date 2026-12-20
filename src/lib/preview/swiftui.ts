@@ -32,6 +32,7 @@ export interface Ctx {
   scheme: "light" | "dark";
   size: { width: number; height: number };
   wide: boolean;
+  watch?: boolean;
   note(feature: string): void;
   format(v: V, style: V | undefined): string;
 }
@@ -648,6 +649,7 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
         label = [node("Label", { title: String(props.title ?? ""), system: describe(system) })];
         delete props.title;
       }
+      if (ctx.watch && name === "Button") props.watchWide = true;
       const n = node("Button", props, label ? { label } : {});
       const fn = name === "Button" ? (titleArg !== undefined || labeled("action") !== undefined ? (labeled("action") ?? trailing[0]) : action) : undefined;
       if (fn !== undefined && (isT(fn, "closure") || isT(fn, "fn"))) attach(n, { kind: "tap", run: () => void ctx.call(fn, []) });

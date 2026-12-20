@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Settings2,
   Smartphone,
+  Sparkles,
   Square,
   TabletSmartphone,
   TriangleAlert,
@@ -370,6 +371,7 @@ function Scheme() {
 function RightControls() {
   const deviceCount = useStore((s) => s.devices.length);
   const inspector = useStore((s) => s.inspector);
+  const assistant = useStore((s) => s.assistant);
   const hasProject = useStore((s) => !!s.project);
   const { openSheet, toggle } = useStore.getState();
   return (
@@ -383,6 +385,11 @@ function RightControls() {
         <Smartphone size={15} />
         {deviceCount > 0 && <span className="count">{deviceCount}</span>}
       </button>
+      {hasProject && (
+        <button className={`tb-btn toggle${assistant ? " on" : ""}`} title={tip(t("cmd.toggleAssistant"), "Ctrl+Shift+I")} onClick={() => toggle("assistant")}>
+          <Sparkles size={15} />
+        </button>
+      )}
       {hasProject && (
         <button className={`tb-btn toggle${inspector ? " on" : ""}`} title={tip(t("menu.inspector"), "Ctrl+Alt+0")} onClick={() => toggle("inspector")}>
           <PanelRight size={16} />

@@ -26,9 +26,26 @@ export interface DebugScope {
   ref: number;
 }
 
+export interface BpOptions {
+  condition?: string;
+  hitCondition?: string;
+  logMessage?: string;
+  disabled?: boolean;
+}
+
+export interface WatchValue {
+  value: string;
+  type?: string;
+  ref: number;
+  error?: boolean;
+}
+
 interface DebugState {
   status: DebugStatus;
   breakpoints: Record<string, number[]>;
+  bpOptions: Record<string, BpOptions>;
+  watches: string[];
+  watchValues: Record<string, WatchValue>;
   frames: DebugFrame[];
   frame: number;
   scopes: DebugScope[];
@@ -42,6 +59,9 @@ interface DebugState {
 export const useDebug = create<DebugState>(() => ({
   status: "off",
   breakpoints: {},
+  bpOptions: {},
+  watches: [],
+  watchValues: {},
   frames: [],
   frame: 0,
   scopes: [],
@@ -62,16 +82,28 @@ let initialized: (() => void) | null = null;
 let outputTail = { stdout: "", stderr: "" };
 
 const storageKey = (root: string) => `xwc.breakpoints:${root.toLowerCase()}`;
+const optionsKey = (root: string) => `xwc.bpoptions:${root.toLowerCase()}`;
+const watchesKey = (root: string) => `xwc.watches:${root.toLowerCase()}`;
 const sameFile = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
+const optKey = (path: string, line: number) => `${path.replace(/\//g, "\\").toLowerCase()}:${line}`;
+
+function readJson<T>(key: string, fallback: T, valid: (v: unknown) => boolean): T {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "null");
+    return valid(value) ? (value as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function loadBreakpoints(root: string | null) {
-  let saved: Record<string, number[]> = {};
-  if (root) {
-    try {
-      saved = JSON.parse(localStorage.getItem(storageKey(root)) ?? "{}");
-    } catch {}
-  }
-  set({ breakpoints: saved && typeof saved === "object" ? saved : {} });
+  const isObject = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
+  set({
+    breakpoints: root ? readJson(storageKey(root), {}, isObject) : {},
+    bpOptions: root ? readJson(optionsKey(root), {}, isObject) : {},
+    watches: root ? readJson<string[]>(watchesKey(root), [], (v) => Array.isArray(v) && v.every((x) => typeof x === "string")) : [],
+    watchValues: {},
+  });
 }
 
 function saveBreakpoints() {
@@ -79,7 +111,61 @@ function saveBreakpoints() {
   if (!root) return;
   try {
     localStorage.setItem(storageKey(root), JSON.stringify(get().breakpoints));
+    localStorage.setItem(optionsKey(root), JSON.stringify(get().bpOptions));
+    localStorage.setItem(watchesKey(root), JSON.stringify(get().watches));
   } catch {}
+}
+
+const live = () => get().status === "running" || get().status === "paused";
+
+export function bpOptionsFor(path: string, line: number): BpOptions {
+  return get().bpOptions[optKey(path, line)] ?? {};
+}
+
+export function setBpOptions(path: string, line: number, options: BpOptions) {
+  const clean: BpOptions = {};
+  if (options.condition?.trim()) clean.condition = options.condition.trim();
+  if (options.hitCondition?.trim()) clean.hitCondition = options.hitCondition.trim();
+  if (options.logMessage?.trim()) clean.logMessage = options.logMessage.trim();
+  if (options.disabled) clean.disabled = true;
+  const next = { ...get().bpOptions };
+  if (Object.keys(clean).length) next[optKey(path, line)] = clean;
+  else delete next[optKey(path, line)];
+  set({ bpOptions: next });
+  saveBreakpoints();
+  if (live()) void sendBreakpoints(path).catch(() => undefined);
+}
+
+export function addWatch(expression: string) {
+  const e = expression.trim().replace(/\s+/g, " ");
+  if (!e || get().watches.includes(e)) return;
+  set({ watches: [...get().watches, e] });
+  saveBreakpoints();
+  void evaluateWatches();
+}
+
+export function removeWatch(expression: string) {
+  const { [expression]: _gone, ...rest } = get().watchValues;
+  set({ watches: get().watches.filter((w) => w !== expression), watchValues: rest });
+  saveBreakpoints();
+}
+
+async function evaluateWatches() {
+  const s = get();
+  const frame = s.frames[s.frame];
+  if (s.status !== "paused" || !frame || !s.watches.length) return;
+  const out: Record<string, WatchValue> = {};
+  await Promise.all(
+    s.watches.map(async (expression) => {
+      try {
+        const body = await send<{ result: string; type?: string; variablesReference?: number }>("evaluate", { expression, frameId: frame.id, context: "watch" });
+        out[expression] = { value: body.result, type: body.type, ref: body.variablesReference ?? 0 };
+      } catch (e) {
+        out[expression] = { value: errorMessage(e).replace(/^error:\s*/i, ""), ref: 0, error: true };
+      }
+    }),
+  );
+  if (get().frames[get().frame]?.id === frame.id) set({ watchValues: out });
 }
 
 let lastRoot: string | null = null;
@@ -102,18 +188,24 @@ export function hasBreakpoints(): boolean {
 }
 
 export function setBreakpointsFor(path: string, lines: number[]) {
+  const old = breakpointsFor(path);
   const bp = { ...get().breakpoints };
   for (const k of Object.keys(bp)) if (sameFile(k, path)) delete bp[k];
   const unique = [...new Set(lines)].filter((l) => l > 0).sort((a, b) => a - b);
   if (unique.length) bp[path] = unique;
-  set({ breakpoints: bp });
+  const opts = { ...get().bpOptions };
+  const carried = old.map((l) => opts[optKey(path, l)]);
+  for (const l of old) delete opts[optKey(path, l)];
+  if (old.length === unique.length) unique.forEach((l, i) => carried[i] && (opts[optKey(path, l)] = carried[i]));
+  else old.forEach((l, i) => unique.includes(l) && carried[i] && (opts[optKey(path, l)] = carried[i]));
+  set({ breakpoints: bp, bpOptions: opts });
   saveBreakpoints();
-  if (get().status === "running" || get().status === "paused") void sendBreakpoints(path).catch(() => undefined);
+  if (live()) void sendBreakpoints(path).catch(() => undefined);
 }
 
 export function clearBreakpoints() {
   const paths = Object.keys(get().breakpoints);
-  set({ breakpoints: {} });
+  set({ breakpoints: {}, bpOptions: {} });
   saveBreakpoints();
   if (get().status === "running" || get().status === "paused") for (const p of paths) void sendBreakpoints(p).catch(() => undefined);
 }
@@ -136,7 +228,11 @@ function send<T = any>(command: string, args?: object): Promise<T> {
 }
 
 async function sendBreakpoints(path: string) {
-  await send("setBreakpoints", { source: { path }, breakpoints: breakpointsFor(path).map((line) => ({ line })), sourceModified: false });
+  const breakpoints = breakpointsFor(path)
+    .map((line) => ({ line, ...bpOptionsFor(path, line) }))
+    .filter((b) => !b.disabled)
+    .map(({ line, condition, hitCondition, logMessage }) => ({ line, ...(condition ? { condition } : {}), ...(hitCondition ? { hitCondition } : {}), ...(logMessage ? { logMessage } : {}) }));
+  await send("setBreakpoints", { source: { path }, breakpoints, sourceModified: false });
 }
 
 function log(stream: "stdout" | "stderr" | "system", text: string, severity?: "error") {
@@ -174,15 +270,17 @@ async function loadVars(ref: number) {
 export async function selectFrame(index: number) {
   const frame = get().frames[index];
   if (!frame) return;
-  set({ frame: index, scopes: [], vars: {}, open: {} });
+  set({ frame: index, scopes: [], vars: {}, open: {}, watchValues: {} });
   if (userSource(frame.path)) void useStore.getState().openFile(frame.path, { line: frame.line, column: 1 });
   try {
     const body = await send<{ scopes: { name: string; variablesReference: number }[] }>("scopes", { frameId: frame.id });
     const scopes = body.scopes.map((s) => ({ name: s.name, ref: s.variablesReference }));
     set({ scopes, open: Object.fromEntries(scopes.slice(0, 1).map((s) => [s.ref, true])) });
-    await Promise.all(scopes.slice(0, 2).map((s) => loadVars(s.ref)));
+    await Promise.all([...scopes.slice(0, 2).map((s) => loadVars(s.ref)), evaluateWatches()]);
   } catch {}
 }
+
+export const loadChildren = (ref: number) => loadVars(ref);
 
 export function toggleVar(ref: number) {
   const open = !get().open[ref];
@@ -237,7 +335,7 @@ function handle(raw: string) {
       void onStopped(body);
       break;
     case "continued":
-      set({ status: "running", frames: [], scopes: [], vars: {}, reason: null });
+      set({ status: "running", frames: [], scopes: [], vars: {}, watchValues: {}, reason: null });
       break;
     case "output":
       output(body.category ?? "console", String(body.output ?? ""));

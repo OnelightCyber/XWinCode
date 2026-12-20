@@ -15,6 +15,7 @@ export interface RenderEnv {
   textFieldStyle: string;
   disabled: boolean;
   inList: boolean;
+  watch?: boolean;
   lineLimit?: number;
   assets: Record<string, { url: string; scale: number; png?: string }>;
   entering?: Set<string>;
@@ -191,7 +192,7 @@ function intrinsic(n: ViewNode): Expand {
     case "Button":
     case "NavigationLink": {
       const kids = (n.label ?? []).map(expands);
-      base = { x: kids.some((k) => k.x && !k.cx), y: kids.some((k) => k.y && !k.cy) };
+      base = { x: !!n.props.watchWide || kids.some((k) => k.x && !k.cx), y: kids.some((k) => k.y && !k.cy) };
       break;
     }
     case "Color":
@@ -383,7 +384,9 @@ export const Node = memo(function PreviewNode({ node, env, axis, edge = 0 }: { n
     );
   }
   const mods = node.mods ?? [];
-  const steps: Expand[] = [intrinsic(node)];
+  const own = intrinsic(node);
+  const narrow = node.props.watchWide && (inner.inList || inner.buttonStyle === "plain" || inner.buttonStyle === "borderless" || inner.buttonStyle === "custom");
+  const steps: Expand[] = [narrow ? { ...own, x: false } : own];
   for (let i = 0; i < mods.length; i++) steps.push(afterMod(node, i, steps[i]));
   const masks = edgeMasks(mods, steps, edge);
   let ex = steps[0];
@@ -894,7 +897,8 @@ function Base({ node, env, ex, edge }: { node: ViewNode; env: RenderEnv; ex: Exp
 
 function ButtonView({ node, env, ex }: { node: ViewNode; env: RenderEnv; ex: Expand }) {
   const p = node.props;
-  const fill: CSSProperties = { alignSelf: ex.x ? "stretch" : undefined, flex: ex.y ? "1 1 auto" : undefined };
+  const wide = !!env.watch && !env.inList;
+  const fill: CSSProperties = { alignSelf: ex.x || wide ? "stretch" : undefined, flex: ex.y ? "1 1 auto" : undefined, minHeight: wide ? 44 : undefined };
   const destructive = p.role === "destructive";
   const tint = destructive ? (cssColor({ name: "red" }, env.dark) ?? env.tint) : env.tint;
   const content = node.label?.length ? <Kids nodes={node.label} env={{ ...env, inList: false }} axis="x" /> : <span className="pv-text">{String(p.title ?? "")}</span>;
@@ -928,6 +932,12 @@ function ButtonView({ node, env, ex }: { node: ViewNode; env: RenderEnv; ex: Exp
   if (style === "bordered")
     return (
       <button className="pv-btn" style={{ ...fill, background: `color-mix(in srgb, ${tint} 16%, transparent)`, color: tint, padding: pad, borderRadius: 9999 }} onClick={click} disabled={env.disabled}>
+        {content}
+      </button>
+    );
+  if (env.watch && !env.inList && style !== "plain" && style !== "borderless")
+    return (
+      <button className="pv-btn pv-watch-btn" style={{ ...fill, alignSelf: "stretch", color: destructive ? tint : "inherit" }} onClick={click} disabled={env.disabled}>
         {content}
       </button>
     );
@@ -1047,6 +1057,29 @@ function ListView({ node, env }: { node: ViewNode; env: RenderEnv }) {
   const backdrop = env.listBg === false ? "transparent" : plain ? cssColor({ name: "systemBackground" }, env.dark) : cssColor({ name: "systemGroupedBackground" }, env.dark);
   const rowMod = <K extends Mod["m"]>(r: ViewNode, kind: K) => r.mods?.filter((m): m is Extract<Mod, { m: K }> => m.m === kind).pop();
   const bare = (r: ViewNode | undefined) => !!r && rowMod(r, "rowSep")?.hidden === true;
+  if (env.watch)
+    return (
+      <div className="pv-list watch">
+        {sections.map((s, i) => (
+          <div key={i} className="pv-list-section">
+            {(s.header?.props.header || s.header?.label?.length) && (
+              <div className="pv-list-header" style={{ color: cssColor({ name: "secondary" }, true) }}>
+                {s.header?.label?.length ? <Kids nodes={s.header.label} env={env} axis="x" /> : String(s.header?.props.header ?? "")}
+              </div>
+            )}
+            {s.rows.map((r) => {
+              const bg = rowMod(r, "rowBg");
+              return (
+                <div key={r.id} className="pv-row pv-watch-row" style={bg ? { background: bg.view ? "transparent" : color(bg.color, env) } : undefined}>
+                  <Node node={r} env={rowEnv} axis="x" />
+                </div>
+              );
+            })}
+            {s.header?.props.footer ? <div className="pv-list-footer" style={{ color: cssColor({ name: "secondary" }, true) }}>{String(s.header.props.footer)}</div> : null}
+          </div>
+        ))}
+      </div>
+    );
   return (
     <div className={`pv-list${plain ? " plain" : ""}`} style={{ background: backdrop }}>
       {sections.map((s, i) => (
@@ -1146,6 +1179,24 @@ function NavStack({ node, env, edge }: { node: ViewNode; env: RenderEnv; edge: n
   const large = !inline && !!title?.title;
   const insets = { "--pv-nav-top": `${(showBar ? 44 : 0) + (large ? 51 : 0) + (search ? 46 : 0)}px`, "--pv-nav-bottom": bottom.length ? "52px" : "0px" } as CSSProperties;
   const previous = stack.length > 1 ? (findTitle(stack[stack.length - 2].nodes)?.title ?? stack[stack.length - 2].title) : (findTitle(node.children)?.title ?? "Back");
+  if (env.watch)
+    return (
+      <div className="pv-nav watch">
+        <div className="pv-watch-bar" style={{ color: env.tint }}>
+          {top && (
+            <button className="pv-watch-back" onClick={() => setStack((s) => s.slice(0, -1))}>
+              <Symbol name="chevron.left" />
+            </button>
+          )}
+          <span className="pv-watch-title">{title?.title ?? (top ? top.title : "")}</span>
+        </div>
+        <div className="pv-nav-content watch">
+          <div className="pv-nav-page">
+            <Kids nodes={page} env={pageEnv} axis="y" edge={edge & 2} />
+          </div>
+        </div>
+      </div>
+    );
   return (
     <div className="pv-nav">
       {showBar && (

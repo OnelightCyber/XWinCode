@@ -1,5 +1,6 @@
 #[macro_use]
 mod i18n;
+mod ai;
 mod bridge;
 mod builder;
 mod capture;
@@ -9,6 +10,8 @@ mod diagnostics;
 mod env;
 mod fsops;
 mod git;
+mod history;
+mod packages;
 mod idevice;
 mod installs;
 mod lsp;
@@ -17,6 +20,7 @@ mod process;
 mod projcfg;
 mod project;
 mod pty;
+mod sealed;
 mod settings;
 mod toolchain;
 mod trust;
@@ -61,6 +65,7 @@ fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 fn shutdown(app: &tauri::AppHandle) {
     use tauri::Manager;
     app.state::<process::TaskManager>().stop();
+    ai::shutdown(app);
     pty::shutdown(app);
     tauri::async_runtime::block_on(async {
         idevice::shutdown(app).await;
@@ -85,6 +90,7 @@ pub fn run() {
         .manage(preview::PreviewState::default())
         .manage(dap::DapState::default())
         .manage(capture::CaptureState::default())
+        .manage(ai::AiState::default())
         .setup(|app| {
             use tauri::Manager;
             #[cfg(desktop)]
@@ -107,6 +113,8 @@ pub fn run() {
             fsops::read_dir,
             fsops::read_text_file,
             fsops::write_text_file,
+            history::history_list,
+            history::history_read,
             fsops::create_file,
             fsops::create_dir,
             fsops::rename_path,
@@ -130,6 +138,13 @@ pub fn run() {
             git::git_switch,
             git::git_sync,
             git::git_log,
+            git::git_blame,
+            git::git_stashes,
+            git::git_stash,
+            packages::package_info,
+            packages::package_add,
+            packages::package_remove,
+            packages::package_suggest,
             project::create_project,
             project::open_project,
             project::default_projects_dir,
@@ -178,9 +193,17 @@ pub fn run() {
             preview::preview_send,
             preview::preview_disconnect,
             capture::iphone_screenshot,
+            capture::mirror_start,
+            capture::mirror_stop,
             dap::dap_start,
             dap::dap_send,
             dap::dap_stop,
+            ai::ai_keys,
+            ai::ai_set_key,
+            ai::ai_models,
+            ai::ai_send,
+            ai::ai_cancel,
+            ai::ai_reset,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start XWinCode")

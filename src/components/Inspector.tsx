@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from "react";
-import { CircleHelp, ExternalLink, FileText, Settings2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CircleHelp, ExternalLink, FileText, History, Settings2 } from "lucide-react";
 import { keys, t, tn, type TKey } from "../i18n";
+import { historyTime } from "../lib/format";
+import { api, errorMessage } from "../lib/ipc";
 import { getDoc } from "../lib/models";
 import { basename, dirname, extname, relative } from "../lib/paths";
 import { destinationLabel, useStore } from "../lib/store";
+import type { HistoryEntry } from "../lib/types";
 import { kindLabel } from "./AppGlyph";
 import { ViewInspector } from "./canvas/ViewInspector";
 import { revealInExplorer } from "./Welcome";
@@ -62,6 +65,63 @@ function LineCount({ path }: { path: string }) {
   return <dd>{getDoc(path)?.model.getLineCount() ?? 0}</dd>;
 }
 
+const HISTORY_SHOWN = 6;
+
+function LocalHistory({ path }: { path: string }) {
+  const savedTick = useStore((s) => s.dirtyTick);
+  const compareSource = useStore((s) => s.compareSource);
+  const comparing = useStore((s) => !!s.compare && s.compare === path);
+  const [list, setList] = useState<HistoryEntry[] | null>(null);
+  const [all, setAll] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api
+        .historyList(path)
+        .then((l) => !cancelled && setList(l))
+        .catch(() => !cancelled && setList([]));
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [path, savedTick]);
+
+  const open = async (id: string, time: number) => {
+    const { setCompare, toast } = useStore.getState();
+    if (comparing && compareSource?.id === id) return setCompare(null);
+    try {
+      const text = await api.historyRead(path, id);
+      setCompare(path, { id, time, text });
+    } catch (e) {
+      toast("error", errorMessage(e));
+    }
+  };
+
+  if (!list?.length) return null;
+  const shown = all ? list : list.slice(0, HISTORY_SHOWN);
+  return (
+    <div className="insp-section">
+      <h4>{t("history.title")}</h4>
+      <div className="history-list">
+        {shown.map((e, i) => (
+          <button key={e.id} className={`history-row${comparing && compareSource?.id === e.id ? " on" : ""}`} title={t("history.compare")} onClick={() => void open(e.id, e.time)}>
+            <History size={12} className="faint" />
+            <span className="grow ellipsis">{historyTime(e.time)}</span>
+            <span className="faint">{i === 0 ? t("history.latest") : t("history.kb", { count: Math.max(1, Math.round(e.size / 1024)) })}</span>
+          </button>
+        ))}
+      </div>
+      {list.length > HISTORY_SHOWN && (
+        <button className="btn ghost small insp-action" onClick={() => setAll(!all)}>
+          {all ? t("history.less") : t("history.more", { count: list.length })}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function FileInspector() {
   const project = useStore((s) => s.project);
   const active = useStore((s) => s.active);
@@ -113,6 +173,7 @@ function FileInspector() {
           </dl>
         </div>
       )}
+      {doc && active && <LocalHistory path={active} />}
       {project && (
         <div className="insp-section">
           <h4>{t("insp.project")}</h4>

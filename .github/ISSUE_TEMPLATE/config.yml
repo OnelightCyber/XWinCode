@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/OnelightCyber/XWinCode/security/advisories/new
+    about: Please report vulnerabilities privately, never in a public issue.
+  - name: Setup help (WSL, xtool, iOS SDK)
+    url: https://github.com/OnelightCyber/XWinCode#get-started
+    about: The README explains the one-line setup and what each tool is for.

@@ -1,15 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CircleX, Columns2, FileDiff, Smartphone, TriangleAlert, X } from "lucide-react";
-import { keys, t } from "../i18n";
+import { ChevronDown, ChevronRight, CircleX, Columns2, FileDiff, History, Smartphone, TriangleAlert, X } from "lucide-react";
+import { keys, locale, t } from "../i18n";
+import { blameFor, isUncommitted } from "../lib/blame";
 import { editorFontFamily } from "../lib/fonts";
 import { originalText, touchGitMarks } from "../lib/git";
 import { openExternal } from "../lib/links";
 import { lspStatus, onLspStatus, startLsp, type LspStatus } from "../lib/lsp";
 import { monaco } from "../lib/monaco";
+import { askAboutSelection } from "../lib/ai";
+import { setMainEditor } from "../lib/editorRef";
 import { allDocs, getDoc, isDirty, setModelOptions } from "../lib/models";
 import { basename, dirname, isImagePath, relative, samePath } from "../lib/paths";
-import { useStore } from "../lib/store";
-import { breakpointsFor, currentLocation, setBreakpointsFor, toggleBreakpoint, useDebug } from "../lib/debugger";
+import { historyTime, relativeTime } from "../lib/format";
+import { useStore, type CompareSource } from "../lib/store";
+import { addWatch, bpOptionsFor, breakpointsFor, currentLocation, setBpOptions, setBreakpointsFor, toggleBreakpoint, useDebug, type BpOptions } from "../lib/debugger";
+import { markDecorations, scanMarks } from "../lib/marks";
 import { KIND_BADGE, symbolAt, symbolsFor, type Sym } from "../lib/symbols";
 import type { Diagnostic } from "../lib/types";
 import { AppGlyph } from "./AppGlyph";
@@ -226,19 +231,45 @@ function SymbolCrumb({ active }: { active: string }) {
   const current = symbolAt(symbols, line);
   const open = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const entries: MenuEntry[] = symbols.length
-      ? symbols.map((s) => ({
-          type: "item",
-          label: s.name,
-          checked: s === current,
-          icon: (
-            <span style={{ marginLeft: s.depth * 12 }}>
-              <SymbolBadge sym={s} />
-            </span>
-          ),
-          onSelect: () => void useStore.getState().openFile(active, { line: s.line, column: s.column }),
-        }))
-      : [{ type: "item", label: t("jump.noSymbols"), disabled: true, onSelect: () => {} }];
+    const doc = getDoc(active);
+    const marks = doc ? scanMarks(doc.model) : [];
+    const go = (line: number, column: number) => void useStore.getState().openFile(active, { line, column });
+    const rows: { line: number; entries: MenuEntry[] }[] = [
+      ...symbols.map((s) => ({
+        line: s.line,
+        entries: [
+          {
+            type: "item",
+            label: s.name,
+            checked: s === current,
+            icon: (
+              <span style={{ marginLeft: s.depth * 12 }}>
+                <SymbolBadge sym={s} />
+              </span>
+            ),
+            onSelect: () => go(s.line, s.column),
+          } as MenuEntry,
+        ],
+      })),
+      ...marks.map((m) => ({
+        line: m.line + (/^\s*(\/\/|\/\*|\*)/.test(doc!.model.getLineContent(m.line)) ? -0.5 : 0.5),
+        entries: [
+          ...(m.separator ? [{ type: "separator" } as MenuEntry] : []),
+          ...(m.text || m.kind !== "mark"
+            ? [
+                {
+                  type: "item",
+                  label: m.kind === "mark" ? m.text : `${m.kind.toUpperCase()}${m.text ? `: ${m.text}` : ""}`,
+                  icon: <span className={`sym-badge k-${m.kind}`}>{m.kind === "mark" ? "§" : "!"}</span>,
+                  onSelect: () => go(m.line, m.column),
+                } as MenuEntry,
+              ]
+            : []),
+        ],
+      })),
+    ].sort((a, b) => a.line - b.line);
+    const merged = rows.flatMap((r) => r.entries);
+    const entries: MenuEntry[] = merged.length ? merged : [{ type: "item", label: t("jump.noSymbols"), disabled: true, onSelect: () => {} }];
     menu.toggle({ x: r.left, y: r.bottom + 4, entries, minWidth: Math.max(240, r.width) });
   };
   return (
@@ -317,6 +348,141 @@ function CanvasToggle() {
     <button className={`icon-btn canvas-toggle${open ? " on" : ""}`} title={`${t("cmd.canvas")} (${keys("Ctrl+Alt+Enter")})`} onClick={() => useStore.getState().toggleCanvas()}>
       <Smartphone size={14} />
     </button>
+  );
+}
+
+interface BpTarget {
+  path: string;
+  line: number;
+  x: number;
+  y: number;
+}
+
+function bpHover(o: BpOptions): string {
+  const code = (s: string) => "`" + s.replace(/`/g, "'") + "`";
+  const parts = [o.disabled ? t("debug.bpDisabled") : o.logMessage ? t("debug.logpoint") : t("debug.breakpoint")];
+  if (o.condition) parts.push(t("debug.bpWhen", { condition: code(o.condition) }));
+  if (o.hitCondition) parts.push(t("debug.bpHit", { count: o.hitCondition }));
+  if (o.logMessage) parts.push(t("debug.bpLogs", { message: code(o.logMessage) }));
+  return parts.join("  \n");
+}
+
+function BreakpointMenu() {
+  const menu = useMenu();
+  const toggleMenu = menu.toggle;
+  const [editing, setEditing] = useState<(BpTarget & { focus: "condition" | "log" }) | null>(null);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const target = (e as CustomEvent<BpTarget>).detail;
+      const exists = breakpointsFor(target.path).includes(target.line);
+      const o = bpOptionsFor(target.path, target.line);
+      const edit = (focus: "condition" | "log") => setEditing({ ...target, focus });
+      const entries: MenuEntry[] = exists
+        ? [
+            { type: "item", label: t("debug.bpEdit"), onSelect: () => edit(o.logMessage ? "log" : "condition") },
+            { type: "item", label: o.disabled ? t("debug.bpEnable") : t("debug.bpDisable"), onSelect: () => setBpOptions(target.path, target.line, { ...o, disabled: !o.disabled }) },
+            { type: "separator" },
+            { type: "item", label: t("debug.bpRemove"), danger: true, onSelect: () => toggleBreakpoint(target.path, target.line) },
+          ]
+        : [
+            { type: "item", label: t("debug.bpAdd"), onSelect: () => toggleBreakpoint(target.path, target.line) },
+            { type: "item", label: t("debug.bpAddCondition"), onSelect: () => edit("condition") },
+            { type: "item", label: t("debug.bpAddLog"), onSelect: () => edit("log") },
+          ];
+      toggleMenu({ x: target.x, y: target.y, entries, minWidth: 220 });
+    };
+    window.addEventListener("xwc:bp-menu", onOpen);
+    return () => window.removeEventListener("xwc:bp-menu", onOpen);
+  }, [toggleMenu]);
+  return (
+    <>
+      {menu.node}
+      {editing && <BreakpointEditor target={editing} onClose={() => setEditing(null)} />}
+    </>
+  );
+}
+
+function BreakpointEditor({ target, onClose }: { target: BpTarget & { focus: "condition" | "log" }; onClose: () => void }) {
+  const initial = bpOptionsFor(target.path, target.line);
+  const exists = breakpointsFor(target.path).includes(target.line);
+  const [condition, setCondition] = useState(initial.condition ?? "");
+  const [hit, setHit] = useState(initial.hitCondition ?? "");
+  const [log, setLog] = useState(initial.logMessage ?? "");
+  const save = () => {
+    if (!exists) setBreakpointsFor(target.path, [...breakpointsFor(target.path), target.line]);
+    setBpOptions(target.path, target.line, { condition, hitCondition: hit.replace(/[^\d]/g, ""), logMessage: log, disabled: initial.disabled });
+    onClose();
+  };
+  const remove = () => {
+    if (exists) toggleBreakpoint(target.path, target.line);
+    onClose();
+  };
+  const keys = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === "Enter") save();
+    if (e.key === "Escape") onClose();
+  };
+  const left = Math.min(target.x, window.innerWidth - 360);
+  const top = Math.min(target.y + 8, window.innerHeight - 260);
+  return (
+    <>
+      <div className="bp-scrim" onMouseDown={onClose} />
+      <div className="bp-editor glass" style={{ left, top }} onKeyDown={keys}>
+        <div className="bp-title">
+          {t("debug.bpTitle", { file: basename(target.path), line: target.line })}
+        </div>
+        <label>
+          <span>{t("debug.bpCondition")}</span>
+          <input className="input mono" autoFocus={target.focus === "condition"} spellCheck={false} placeholder="taps > 3" value={condition} onChange={(e) => setCondition(e.target.value)} />
+        </label>
+        <label>
+          <span>{t("debug.bpHitLabel")}</span>
+          <input className="input" inputMode="numeric" placeholder="1" value={hit} onChange={(e) => setHit(e.target.value)} />
+        </label>
+        <label>
+          <span>{t("debug.bpLogLabel")}</span>
+          <input className="input mono" autoFocus={target.focus === "log"} spellCheck={false} placeholder="taps = {taps}" value={log} onChange={(e) => setLog(e.target.value)} />
+        </label>
+        <p className="bp-hint">{t("debug.bpLogHint")}</p>
+        <div className="row bp-actions">
+          {exists && (
+            <button className="btn small ghost danger" onClick={remove}>
+              {t("debug.bpRemove")}
+            </button>
+          )}
+          <span className="grow" />
+          <button className="btn small" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button className="btn small primary" onClick={save}>
+            {t("common.done")}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function HistoryBar({ path, source }: { path: string; source: CompareSource }) {
+  const restore = () => {
+    const doc = getDoc(path);
+    if (!doc) return;
+    doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text: source.text }], () => null);
+    const { setCompare, toast } = useStore.getState();
+    setCompare(null);
+    toast("success", t("history.restored", { when: historyTime(source.time) }));
+  };
+  return (
+    <div className="history-bar glass">
+      <History size={13} />
+      <span>{t("history.comparing", { when: historyTime(source.time) })}</span>
+      <button className="btn small primary" onClick={restore}>
+        {t("history.restore")}
+      </button>
+      <button className="icon-btn" title={t("common.close")} onClick={() => useStore.getState().setCompare(null)}>
+        <X size={13} />
+      </button>
+    </div>
   );
 }
 
@@ -462,6 +628,7 @@ export function EditorArea() {
   const compare = useStore((s) => s.compare);
   const head = useStore((s) => s.git?.head ?? null);
   const comparing = !!compare && !!active && samePath(compare, active);
+  const compareSource = useStore((s) => s.compareSource);
   const image = !!active && isImagePath(active);
   const reveal = useStore((s) => s.reveal);
   const diagnostics = useStore((s) => s.diagnostics);
@@ -520,6 +687,27 @@ export function EditorArea() {
     if (!host.current) return;
     const ed = monaco.editor.create(host.current, { ...BASE_OPTIONS, glyphMargin: true, ...options });
     editor.current = ed;
+    setMainEditor(ed);
+    const watchAction = ed.addAction({
+      id: "xwincode.addWatch",
+      label: t("debug.watchSelection"),
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1,
+      precondition: "editorHasSelection",
+      run: (e) => {
+        const model = e.getModel();
+        const sel = e.getSelection();
+        if (model && sel) addWatch(model.getValueInRange(sel));
+      },
+    });
+    const askAction = ed.addAction({
+      id: "xwincode.askAssistant",
+      label: t("cmd.askAssistant"),
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 0,
+      precondition: "editorHasSelection",
+      run: () => askAboutSelection(),
+    });
     void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
 
     let dirtyTimer = 0;
@@ -553,6 +741,9 @@ export function EditorArea() {
       window.removeEventListener("xwc:insert-snippet", onInsert);
       sub1.dispose();
       sub2.dispose();
+      askAction.dispose();
+      watchAction.dispose();
+      setMainEditor(null);
       ed.dispose();
       editor.current = null;
       diff.current?.dispose();
@@ -566,7 +757,7 @@ export function EditorArea() {
     if (!doc) return;
     let cancelled = false;
     let original: monaco.editor.ITextModel | null = null;
-    void originalText(active).then((text) => {
+    void (compareSource ? Promise.resolve(compareSource.text) : originalText(active)).then((text) => {
       if (cancelled || !diffHost.current || doc.model.isDisposed()) return;
       original = monaco.editor.createModel(text ?? "", doc.model.getLanguageId());
       diff.current ??= monaco.editor.createDiffEditor(diffHost.current, {
@@ -594,7 +785,7 @@ export function EditorArea() {
       diff.current?.setModel(null);
       original?.dispose();
     };
-  }, [comparing, active, head]);
+  }, [comparing, active, head, compareSource]);
 
   useEffect(() => {
     editor.current?.updateOptions(options);
@@ -636,6 +827,84 @@ export function EditorArea() {
   useEffect(() => {
     const ed = editor.current;
     if (!ed) return;
+    const marks = ed.createDecorationsCollection();
+    let timer = 0;
+    const render = () => {
+      const model = ed.getModel();
+      marks.set(model ? markDecorations(scanMarks(model)) : []);
+    };
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(render, 250);
+    };
+    render();
+    const onModel = ed.onDidChangeModel(render);
+    const onEdit = ed.onDidChangeModelContent(later);
+    return () => {
+      window.clearTimeout(timer);
+      onModel.dispose();
+      onEdit.dispose();
+      marks.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const ed = editor.current;
+    if (!ed) return;
+    const blame = ed.createDecorationsCollection();
+    let timer = 0;
+    let seq = 0;
+    const md = (s: string) => s.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, "\\$&");
+    const update = () => {
+      window.clearTimeout(timer);
+      const mine = ++seq;
+      blame.clear();
+      timer = window.setTimeout(async () => {
+        const model = ed.getModel();
+        const pos = ed.getPosition();
+        if (!model || !pos || !useStore.getState().settings?.inlineBlame) return;
+        const path = allDocs().find((d) => d.model === model)?.path;
+        if (!path) return;
+        const info = await blameFor(path);
+        if (mine !== seq || ed.getModel() !== model || !info || model.isDisposed()) return;
+        const line = Math.min(pos.lineNumber, model.getLineCount());
+        const c = info.commits[info.lines[line - 1]];
+        if (!c) return;
+        const fresh = isUncommitted(c.hash);
+        const when = new Date(c.time * 1000);
+        const text = fresh ? t("blame.uncommitted") : `${c.author}, ${relativeTime(when.toISOString())} · ${c.summary}`;
+        const end = model.getLineMaxColumn(line);
+        blame.set([
+          {
+            range: new monaco.Range(line, end, line, end),
+            options: {
+              showIfCollapsed: true,
+              after: { content: `\u2003${text}`, inlineClassName: "blame-inline", cursorStops: monaco.editor.InjectedTextCursorStops.None },
+              hoverMessage: fresh ? undefined : { value: `**${md(c.summary)}**\n\n${md(c.author)} · ${md(when.toLocaleString(locale()))} · \`${c.hash.slice(0, 8)}\`` },
+            },
+          },
+        ]);
+      }, 300);
+    };
+    update();
+    const onCursor = ed.onDidChangeCursorPosition(update);
+    const onModel = ed.onDidChangeModel(update);
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.settings?.inlineBlame !== prev.settings?.inlineBlame || s.git?.head !== prev.git?.head) update();
+    });
+    return () => {
+      window.clearTimeout(timer);
+      seq++;
+      onCursor.dispose();
+      onModel.dispose();
+      unsub();
+      blame.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const ed = editor.current;
+    if (!ed) return;
     const points = ed.createDecorationsCollection();
     const here = ed.createDecorationsCollection();
     const hint = ed.createDecorationsCollection();
@@ -656,14 +925,18 @@ export function EditorArea() {
       const loc = currentLocation();
       const at = loc && samePath(loc.path, path) ? loc.line : null;
       points.set(
-        lines.map((line) => ({
-          range: new monaco.Range(line, 1, line, 1),
-          options: {
-            glyphMarginClassName: "xwc-bp",
-            glyphMarginHoverMessage: { value: t("debug.breakpoint") },
-            stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-          },
-        })),
+        lines.map((line) => {
+          const o = bpOptionsFor(path, line);
+          const kind = o.disabled ? " off" : o.logMessage ? " log" : o.condition || o.hitCondition ? " cond" : "";
+          return {
+            range: new monaco.Range(line, 1, line, 1),
+            options: {
+              glyphMarginClassName: `xwc-bp${kind}`,
+              glyphMarginHoverMessage: { value: bpHover(o) },
+              stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+            },
+          };
+        }),
       );
       here.set(at ? [{ range: new monaco.Range(at, 1, at, 1), options: { isWholeLine: true, className: "xwc-debug-line", glyphMarginClassName: lines.includes(at) ? "xwc-bp xwc-bp-hit" : "xwc-debug-arrow" } }] : []);
       if (at) ed.revealLineInCenterIfOutsideViewport(at, monaco.editor.ScrollType.Smooth);
@@ -689,6 +962,12 @@ export function EditorArea() {
       hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: "xwc-bp-hint" } }] : []);
     });
     const onLeave = ed.onMouseLeave(() => hint.clear());
+    const onMenu = ed.onContextMenu((e) => {
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+      const path = swift();
+      const line = e.target.position?.lineNumber;
+      if (path && line) window.dispatchEvent(new CustomEvent<BpTarget>("xwc:bp-menu", { detail: { path, line, x: e.event.posx, y: e.event.posy } }));
+    });
     return () => {
       unsub();
       onModel.dispose();
@@ -696,6 +975,7 @@ export function EditorArea() {
       onDown.dispose();
       onMove.dispose();
       onLeave.dispose();
+      onMenu.dispose();
       points.clear();
       here.clear();
       hint.clear();
@@ -706,10 +986,12 @@ export function EditorArea() {
     <>
       {hasTabs && <TabBar />}
       {hasTabs && <JumpBar />}
+      <BreakpointMenu />
       <div className="editor-split">
         <div className="editor-host" style={side ? { flex: `${1 - share} 1 0` } : undefined}>
           <div ref={host} style={{ position: "absolute", inset: 0, visibility: active && !comparing && !image ? "visible" : "hidden", opacity: comparing || image ? 0 : 1 }} />
           <div ref={diffHost} className="diff-host" style={{ display: comparing ? "block" : "none" }} />
+          {comparing && compareSource && active && <HistoryBar path={active} source={compareSource} />}
           {image && active && <ImageView path={active} />}
           {!active && <EmptyEditor />}
         </div>

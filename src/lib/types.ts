@@ -48,6 +48,7 @@ export interface Settings {
   indentGuides: boolean;
   stickyScroll: boolean;
   smoothCaret: boolean;
+  inlineBlame: boolean;
   cursorStyle: CursorStyle;
   formatOnSave: boolean;
 
@@ -63,12 +64,60 @@ export interface Settings {
   warmWsl: boolean;
   iosConnection: IosConnection;
   autoUpdate: boolean;
+
+  aiProvider: AiProvider;
+  aiModels: Record<string, string>;
+  aiLocalUrl: string;
+  aiCustomUrl: string;
+  aiEffort: AiEffort;
+
+  shortcuts: Record<string, string>;
 }
+
+export type AiProvider = "claude" | "openai" | "gemini" | "mistral" | "deepseek" | "xai" | "groq" | "openrouter" | "local" | "custom";
+export type AiEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AiUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface AiKeyStatus {
+  keys: string[];
+  claudeEnv: boolean;
+}
+
+export interface AiRequest {
+  chat: string;
+  provider: AiProvider;
+  model: string;
+  effort: AiEffort;
+  url: string | null;
+  root: string;
+  text: string;
+  context: string | null;
+}
+
+export type AiEvent =
+  | { kind: "text"; chat: string; text: string }
+  | { kind: "thinking"; chat: string; text: string }
+  | { kind: "tool"; chat: string; name: string; detail: string }
+  | { kind: "edit"; chat: string; path: string; original: string | null; proposed: string }
+  | { kind: "done"; chat: string; stop: "end" | "refusal" | "maxTokens" | "steps"; model: string; usage: AiUsage }
+  | { kind: "error"; chat: string; message: string };
 
 export interface Entry {
   name: string;
   path: string;
   isDir: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  time: number;
+  size: number;
 }
 
 export interface SearchHit {
@@ -115,7 +164,28 @@ export type Destination =
 
 export type Configuration = "debug" | "release";
 
-export type BuildAction = "build" | "run" | "test" | "clean" | "archive";
+export type BuildAction = "build" | "run" | "test" | "clean" | "archive" | "resolve" | "update";
+
+export interface PackageDep {
+  identity: string;
+  name: string;
+  location: string;
+  local: boolean;
+  direct: boolean;
+  requirement: string;
+  version: string | null;
+  branch: string | null;
+  revision: string | null;
+}
+
+export interface PackageInfo {
+  manifest: boolean;
+  resolved: boolean;
+  dependencies: PackageDep[];
+  targets: string[];
+}
+
+export type PackageRule = "from" | "minor" | "exact" | "branch" | "revision";
 
 export interface ToolAction {
   id: string;
@@ -197,6 +267,17 @@ export interface GitBranch {
   name: string;
   current: boolean;
   remote: boolean;
+}
+
+export interface GitBlame {
+  commits: { hash: string; author: string; time: number; summary: string }[];
+  lines: number[];
+}
+
+export interface GitStash {
+  index: number;
+  message: string;
+  time: number;
 }
 
 export interface GitCommit {

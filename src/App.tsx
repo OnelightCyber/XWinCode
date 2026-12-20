@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Assistant } from "./components/Assistant";
 import { DebugArea } from "./components/DebugArea";
 import { DevicesSheet } from "./components/DevicesSheet";
 import { EditorArea } from "./components/EditorArea";
@@ -16,6 +17,7 @@ import { requestClose, Toolbar } from "./components/Toolbar";
 import { UpdateSheet } from "./components/UpdateSheet";
 import { Welcome } from "./components/Welcome";
 import { resolveLanguage, setLanguage, t, tn, useLanguage } from "./i18n";
+import { useAiEvents } from "./lib/ai";
 import { handleKeydown } from "./lib/commands";
 import { pickFile } from "./lib/dialogs";
 import { installGlassPointer } from "./lib/glass";
@@ -190,15 +192,18 @@ export default function App() {
   const showNavigator = useStore((s) => s.navigator);
   const showDebug = useStore((s) => s.debugArea);
   const showInspector = useStore((s) => s.inspector);
+  const showAssistant = useStore((s) => s.assistant);
   const settingsLoaded = useStore((s) => !!s.settings);
   const { w, h } = useWindowSize();
   const side = Math.max(0, w - 420 - 40);
   const nav = usePanelSize("navigator", 270, 200, Math.max(200, Math.min(520, showInspector ? side * 0.55 : side)));
   const insp = usePanelSize("inspector", 280, 220, Math.max(220, Math.min(480, showNavigator ? side * 0.45 : side)));
+  const assistant = usePanelSize("assistant", 380, 300, Math.max(300, Math.min(680, w * 0.45)));
   const debug = usePanelSize("debug", 230, 110, Math.max(110, Math.min(720, h - 54 - 260)));
 
   useInterfaceLanguage();
   useTaskEvents();
+  useAiEvents();
   useTheme();
 
   useEffect(() => {
@@ -244,6 +249,12 @@ export default function App() {
             {showDebug && <Resizer axis="y" onDrag={(d) => debug.drag(-d)} onEnd={debug.end} />}
             <DebugArea height={debug.size} visible={showDebug} />
           </main>
+          {showAssistant && (
+            <>
+              <Resizer axis="x" onDrag={(d) => assistant.drag(-d)} onEnd={assistant.end} />
+              <Assistant width={assistant.size} />
+            </>
+          )}
           {showInspector && (
             <>
               <Resizer axis="x" onDrag={(d) => insp.drag(-d)} onEnd={insp.end} />

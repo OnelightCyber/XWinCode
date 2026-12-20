@@ -1,7 +1,7 @@
 {
   "name": "xwincode",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "license": "GPL-3.0-or-later",
   "author": "OnelightCyber",
   "repository": {
@@ -45,6 +45,6 @@
     "vite": "^8.3.5"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.2"
   }
 }

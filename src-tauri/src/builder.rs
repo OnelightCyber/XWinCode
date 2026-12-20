@@ -25,6 +25,12 @@ pub struct BuildRequest {
     pub action: String,
     pub configuration: String,
     pub destination: Destination,
+    #[serde(default)]
+    pub filter: Option<String>,
+}
+
+pub fn valid_filter(filter: &str) -> bool {
+    !filter.is_empty() && filter.len() <= 400 && !filter.starts_with('-') && !filter.chars().any(char::is_control)
 }
 
 pub fn valid_udid(udid: &str) -> bool {
@@ -74,6 +80,8 @@ pub async fn start_build(
                 String::new(),
                 format!("rm -rf .build xtool && echo {}", sh_quote(&t!("task.cleaned"))),
             ),
+            "resolve" => (t!("task.resolve", name = info.name), String::new(), "swift package resolve".to_string()),
+            "update" => (t!("task.update", name = info.name), String::new(), "swift package update".to_string()),
             "test" => return Err(t!("err.iosTests")),
             other => return Err(t!("err.unknownAction", action = other)),
         };
@@ -98,9 +106,20 @@ pub async fn start_build(
                 }
                 (t!("task.run", name = info.name), vec!["run", "-c", cfg])
             }
-            "test" => (t!("task.test", name = info.name), vec!["test", "-c", cfg]),
+            "test" => {
+                let mut args = vec!["test", "-c", cfg];
+                if let Some(filter) = request.filter.as_deref() {
+                    if !valid_filter(filter) {
+                        return Err(t!("err.testFilter"));
+                    }
+                    args.extend(["--filter", filter]);
+                }
+                (t!("task.test", name = info.name), args)
+            }
             "clean" => (t!("task.clean", name = info.name), vec!["package", "clean"]),
             "archive" => (t!("task.archive", name = info.name), vec!["build", "-c", "release"]),
+            "resolve" => (t!("task.resolve", name = info.name), vec!["package", "resolve"]),
+            "update" => (t!("task.update", name = info.name), vec!["package", "update"]),
             other => return Err(t!("err.unknownAction", action = other)),
         };
         TaskSpec {

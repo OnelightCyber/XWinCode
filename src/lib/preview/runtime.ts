@@ -1,3 +1,4 @@
+import type { Platform } from "./directives";
 import { lineCol } from "./lexer";
 import { emptyAST, parseSwift, type Accessor, type Closure, type Cond, type Expr, type FileAST, type Method, type Param, type Property, type Stmt, type TypeDecl } from "./parser";
 import {
@@ -140,6 +141,7 @@ interface RawIssue {
 
 interface FileEntry {
   src: string;
+  platform: Platform;
   ast: FileAST;
   errors: { message: string; pos: number }[];
   version: number;
@@ -317,12 +319,22 @@ const MUTATING = new Set([
   "formIntersection",
 ]);
 
-function parseSafely(src: string, path: string): ReturnType<typeof parseSwift> {
+function parseSafely(src: string, path: string, platform: Platform): ReturnType<typeof parseSwift> {
   try {
-    return parseSwift(src, path);
+    return parseSwift(src, path, platform);
   } catch (e) {
     return { ast: emptyAST(), errors: [{ message: e instanceof Error ? e.message : String(e), pos: 0 }] };
   }
+}
+
+export interface StateEntry {
+  key: string;
+  owner: string;
+  name: string;
+  attr: string;
+  type: string | null;
+  value: V;
+  cases: string[] | null;
 }
 
 export interface RenderResult {
@@ -394,6 +406,7 @@ export class Runtime {
     return a;
   }
   sizeClass: { h: "compact" | "regular"; v: "compact" | "regular" } = { h: "compact", v: "regular" };
+  platform: Platform = "iOS";
 
   sourceOf(path: string): string | undefined {
     return this.files.get(path)?.src;
@@ -405,9 +418,9 @@ export class Runtime {
     for (const { path, src } of list) {
       seen.add(path);
       const prev = this.files.get(path);
-      if (prev && prev.src === src) continue;
-      const parsed = parseSafely(src, path);
-      this.files.set(path, { src, ...parsed, version: ++this.clock, shape: shapeOf(parsed.ast) });
+      if (prev && prev.src === src && prev.platform === this.platform) continue;
+      const parsed = parseSafely(src, path, this.platform);
+      this.files.set(path, { src, platform: this.platform, ...parsed, version: ++this.clock, shape: shapeOf(parsed.ast) });
       changed = true;
     }
     for (const path of [...this.files.keys()]) {
@@ -507,9 +520,10 @@ export class Runtime {
     this.atFile = path;
     this.atPos = -1;
     this.context = null;
-    this.prefix = `${this.scheme}|${this.size.width}x${this.size.height}|${this.typeSize}|`;
+    this.prefix = `${this.platform}|${this.scheme}|${this.size.width}x${this.size.height}|${this.typeSize}|${this.locale ?? ""}|`;
     this.sampleDepth = 0;
     this.rootCounters.clear();
+    this.stateSeen = new Set();
     resetRandom();
     const file = this.files.get(path);
     const errors: Diagnostic[] = (file?.errors ?? []).map((e) => ({ message: e.message, ...lineCol(file!.src, e.pos) }));
@@ -720,6 +734,7 @@ export class Runtime {
       scheme: this.scheme,
       size: this.size,
       wide: this.sizeClass.h === "regular",
+      watch: this.platform === "watchOS",
       note: (f) => this.note(f),
       format: (v, style) => this.formatValue(v, style),
     });
@@ -778,6 +793,33 @@ export class Runtime {
   }
 
   private rootCounters = new Map<string, number>();
+  private stateSeen = new Set<string>();
+  private stateMeta = new Map<string, { owner: string; name: string; attr: string; type: string | null }>();
+
+  stateEntries(): StateEntry[] {
+    const out: StateEntry[] = [];
+    for (const key of this.stateSeen) {
+      const meta = this.stateMeta.get(key);
+      if (!meta || !this.state.has(key)) continue;
+      const value = this.state.get(key) ?? null;
+      let cases: string[] | null = null;
+      if (isT(value, "sym") && value.type) {
+        const decl = this.types.get(value.type);
+        if (decl?.kind === "enum" && decl.cases.length) cases = decl.cases.map((c) => c.name).slice(0, 40);
+      }
+      out.push({ key, ...meta, value, cases });
+      if (out.length >= 200) break;
+    }
+    return out;
+  }
+
+  setStateValue(key: string, value: V): boolean {
+    const meta = this.stateMeta.get(key);
+    if (!meta || !this.state.has(key)) return false;
+    this.state.set(key, coerce(value, meta.type));
+    this.carry.clear();
+    return true;
+  }
 
   private childKey(name: string): string {
     const parent = this.stack[this.stack.length - 1];
@@ -1135,6 +1177,8 @@ export class Runtime {
     const fallback = () => (viaInit ? placeholderFor(p.type) : this.placeholder(p.type, p.name));
     if (STATE_ATTRS.includes(attrName)) {
       const k = `${inst.key}#${p.name}`;
+      this.stateSeen.add(k);
+      if (!this.stateMeta.has(k)) this.stateMeta.set(k, { owner: inst.decl.name, name: p.name, attr: attrName, type: p.type });
       if (!this.state.has(k)) {
         const v = provided !== undefined ? provided : p.init ? this.evalExpr(p.init, env) : attrName === "Query" ? this.placeholder(p.type, p.name) : fallback();
         this.state.set(k, coerce(copyValue(v), p.type));

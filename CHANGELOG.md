@@ -4,6 +4,63 @@ Every notable change to XWinCode is listed here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-20
+
+### Added
+
+#### AI assistant
+
+- An assistant panel (Ctrl+Shift+I) that knows your project. It reads files, lists folders and searches the code, then proposes edits that you review as a diff and apply or reject one by one.
+- Ten providers: Claude, OpenAI, Google Gemini, Mistral, DeepSeek, xAI Grok, Groq, OpenRouter, a local server (Ollama, LM Studio) and any OpenAI-compatible endpoint. API keys are encrypted with Windows DPAPI and never leave the app except to the provider you picked.
+- "Fix with AI" on build errors, and the selection or the open file attached as context in one click.
+
+#### Canvas
+
+- iPhone Screen: the Canvas shows the real screen of the plugged-in iPhone, so you see your app exactly as iOS draws it. Run on iPhone builds, installs and opens the app, and Run on Save does it again each time you save a Swift file. No network port is opened.
+- Apple Watch: Ultra 3, Series 11 (46 and 42 mm) and SE 3 (44 and 40 mm), with the watch face shape and `#if os(watchOS)` code taken into account.
+- iPhone 18 Pro, iPhone 18 Pro Max and iPhone Duo, which folds and unfolds, with variants for both screens.
+- A panel with the view tree of the preview: hover a view to outline it on the screen, click it to jump to its code.
+- A state inspector that lists the `@State`, `@AppStorage` and `@FocusState` values of the preview and lets you change them: toggles, numbers, text and enum cases.
+- Preview in another language: the strings come from your `.xcstrings` catalogs and `.lproj` folders, with `%lld` and `%@` placeholders filled in, and dates and numbers use that language.
+
+#### Tests
+
+- A Test navigator (Ctrl+6) that finds XCTest and swift-testing tests in the project. Run them all, one suite or one test, and see which passed or failed, how long they took and why they failed.
+
+#### Editor
+
+- A task list of the `TODO:`, `FIXME:` and `MARK:` comments of the project in the navigator.
+- Local history: every save keeps a snapshot of the file. Compare any snapshot with the current text in the Inspector and restore it, with undo.
+- Open tabs come back when you reopen a project.
+- Every shortcut can be changed in Settings.
+
+#### Debugger
+
+- Conditional breakpoints, hit counts and logpoints, from the gutter context menu. A breakpoint can also be turned off without removing it.
+- Watch expressions, evaluated at each stop, with their children.
+
+#### Source control
+
+- Inline blame: the author, date and summary of the last commit that changed the current line.
+- Stash: put your changes aside with a message, then apply, pop or drop them.
+
+#### Swift packages
+
+- A Swift Packages section in the project navigator lists the direct and indirect dependencies with their resolved versions. Add a package from its URL with a version rule (from, up to next minor, exact, branch or revision), remove it, resolve or update them all.
+
+#### Project
+
+- CONTRIBUTING.md, a code of conduct, issue forms and a pull request template on GitHub.
+
+### Fixed
+
+- Dialogs use the modern Windows look in release builds.
+- Panels floating over the editor are no longer see-through.
+
+### Security
+
+- DOMPurify 3.5.2 and cookie 0.18.3.
+
 ## [2.1.0] - 2026-11-21
 
 ### Added
@@ -193,7 +250,8 @@ The first public release: Xcode, for Windows.
 - Updates are verified against the public key built into the app, and each signature is bound to its version, so an older release cannot be passed off as a newer one.
 - Device identifiers, bundle IDs, distribution names and paths are validated or quoted before they reach a shell, and system tools always start from `System32`.
 
-[Unreleased]: https://github.com/OnelightCyber/XWinCode/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/OnelightCyber/XWinCode/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/OnelightCyber/XWinCode/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/OnelightCyber/XWinCode/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/OnelightCyber/XWinCode/compare/v0.1.0...v2.0.0
 [0.1.0]: https://github.com/OnelightCyber/XWinCode/releases/tag/v0.1.0

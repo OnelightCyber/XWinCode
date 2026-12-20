@@ -85,3 +85,56 @@ export function lineChanges(before: string, after: string): LineChange[] {
   }
   return out;
 }
+
+export interface DiffRow {
+  kind: "same" | "add" | "del" | "gap";
+  text: string;
+  line?: number;
+}
+
+export function diffRows(before: string, after: string, context = 3): DiffRow[] {
+  const a = before === "" ? [] : before.split(/\r?\n/);
+  const b = after === "" ? [] : after.split(/\r?\n/);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const left = a.slice(head, a.length - tail);
+  const right = b.slice(head, b.length - tail);
+  const whole: Hunk[] = [[0, left.length, 0, right.length]];
+  const list = left.length && right.length ? (hunks(left, right) ?? whole) : whole;
+  const full: DiffRow[] = [];
+  for (let i = 0; i < head; i++) full.push({ kind: "same", text: a[i], line: i + 1 });
+  let x = 0;
+  let y = 0;
+  const same = (to: number) => {
+    while (x < to) full.push({ kind: "same", text: left[x++], line: head + ++y });
+  };
+  for (const [a0, a1, b0, b1] of list) {
+    same(a0);
+    for (let i = a0; i < a1; i++) full.push({ kind: "del", text: left[i] });
+    for (let j = b0; j < b1; j++) full.push({ kind: "add", text: right[j], line: head + j + 1 });
+    x = a1;
+    y = b1;
+  }
+  same(left.length);
+  for (let i = b.length - tail; i < b.length; i++) full.push({ kind: "same", text: b[i], line: i + 1 });
+  const keep = full.map(() => false);
+  full.forEach((row, i) => {
+    if (row.kind === "same") return;
+    for (let k = Math.max(0, i - context); k <= Math.min(full.length - 1, i + context); k++) keep[k] = true;
+  });
+  const out: DiffRow[] = [];
+  let skipped = 0;
+  full.forEach((row, i) => {
+    if (!keep[i]) {
+      skipped++;
+      return;
+    }
+    if (skipped) out.push({ kind: "gap", text: String(skipped) });
+    skipped = 0;
+    out.push(row);
+  });
+  if (skipped && out.length) out.push({ kind: "gap", text: String(skipped) });
+  return out;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Minus, Plus, RefreshCw, ShieldCheck, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Minus, Plus, RefreshCw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { t, tn } from "../i18n";
 import { confirmAsk } from "../lib/dialogs";
 import { relativeTime } from "../lib/format";
@@ -7,7 +7,7 @@ import { api } from "../lib/ipc";
 import { openExternal, revealInExplorer } from "../lib/links";
 import { basename, dirname, relative } from "../lib/paths";
 import { useStore } from "../lib/store";
-import type { GitBranch as Branch, GitCommit, GitFile, GitFileStatus } from "../lib/types";
+import type { GitBranch as Branch, GitCommit, GitFile, GitFileStatus, GitStash } from "../lib/types";
 import { FileIcon } from "./FileIcon";
 import { useMenu, type MenuEntry } from "./Menu";
 
@@ -220,6 +220,74 @@ function History({ root, head }: { root: string; head: string | null }) {
   );
 }
 
+function Stashes({ root, tick }: { root: string; tick: unknown }) {
+  const [open, setOpen] = useState(true);
+  const [list, setList] = useState<GitStash[]>([]);
+  const busy = useStore((s) => s.gitBusy);
+  const menu = useMenu();
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .gitStashes(root)
+      .catch(() => [] as GitStash[])
+      .then((l) => !cancelled && setList(l));
+    return () => {
+      cancelled = true;
+    };
+  }, [root, tick]);
+
+  const run = async (s: GitStash, op: "apply" | "pop" | "drop") => {
+    const { gitRun, toast } = useStore.getState();
+    if (op === "drop" && !(await confirmAsk(t("git.stashDropConfirm", { name: s.message }), t("git.stashDrop")))) return;
+    const done = await gitRun((r) => api.gitStash(r, op, s.index, "").then(() => true));
+    if (done && op !== "drop") toast("success", t(op === "pop" ? "git.stashPopped" : "git.stashApplied"));
+  };
+
+  const context = (e: React.MouseEvent, s: GitStash) => {
+    e.preventDefault();
+    menu.open({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        { type: "item", label: t("git.stashPop"), icon: <ArchiveRestore size={14} />, onSelect: () => void run(s, "pop") },
+        { type: "item", label: t("git.stashApply"), icon: <ArchiveRestore size={14} />, onSelect: () => void run(s, "apply") },
+        { type: "separator" },
+        { type: "item", label: t("git.stashDrop"), icon: <Trash2 size={14} />, danger: true, onSelect: () => void run(s, "drop") },
+      ],
+    });
+  };
+
+  if (!list.length) return null;
+  return (
+    <div className="git-group">
+      <div className="git-group-head clickable" onClick={() => setOpen(!open)}>
+        <ChevronRight size={12} className={`git-twist${open ? " open" : ""}`} />
+        <span>{t("git.stashes")}</span>
+        <span className="faint">{list.length}</span>
+      </div>
+      {open &&
+        list.map((s) => (
+          <div key={`${s.index}:${s.time}`} className="git-commit git-stash" title={s.message} onContextMenu={(e) => context(e, s)}>
+            <Archive size={13} className="faint" />
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="ellipsis">{s.message}</div>
+              <div className="faint ellipsis git-meta">{relativeTime(new Date(s.time * 1000).toISOString())}</div>
+            </div>
+            <span className="git-actions">
+              <button className="icon-btn" disabled={busy} title={t("git.stashPop")} onClick={() => void run(s, "pop")}>
+                <ArchiveRestore size={13} />
+              </button>
+              <button className="icon-btn" disabled={busy} title={t("git.stashDrop")} onClick={() => void run(s, "drop")}>
+                <Trash2 size={13} />
+              </button>
+            </span>
+          </div>
+        ))}
+      {menu.node}
+    </div>
+  );
+}
+
 export function SourceControl() {
   const project = useStore((s) => s.project)!;
   const git = useStore((s) => s.git);
@@ -284,6 +352,12 @@ export function SourceControl() {
   const changed = git.files.filter((f) => f.unstaged);
   const everything = staged.length === 0;
   const canCommit = !busy && git.files.length > 0 && message.trim().length > 0;
+  const stash = async () => {
+    const done = await gitRun((root) => api.gitStash(root, "push", null, message).then(() => true));
+    if (!done) return;
+    setMessage("");
+    toast("success", t("git.stashed"));
+  };
   const commit = async () => {
     if (!canCommit) return;
     const hash = await gitRun((root) => api.gitCommit(root, message, everything));
@@ -297,6 +371,9 @@ export function SourceControl() {
       <div className="git-bar">
         <BranchButton />
         <span className="grow" />
+        <button className="icon-btn" disabled={busy || !git.files.length || !git.head} title={t("git.stash")} onClick={() => void stash()}>
+          <Archive size={13} />
+        </button>
         <button className="icon-btn" disabled={busy} title={t("git.fetch")} onClick={() => void actions.sync("fetch")}>
           <RefreshCw size={13} className={busy ? "spin" : undefined} />
         </button>
@@ -330,6 +407,7 @@ export function SourceControl() {
       {!git.files.length && <div className="empty-hint">{t("git.clean")}</div>}
       <Group title={t("git.staged")} files={staged} staged root={project.root} menu={menu} />
       <Group title={t("git.changes")} files={changed} staged={false} root={project.root} menu={menu} />
+      <Stashes root={project.root} tick={git} />
       <History root={project.root} head={git.head} />
       {menu.node}
     </div>

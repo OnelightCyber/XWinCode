@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
-const HIDDEN: &[&str] = &[".build", ".bsp", ".git", ".swiftpm", "xtool", ".DS_Store", "node_modules", ".vscode", "Packages"];
+pub(crate) const HIDDEN: &[&str] = &[".build", ".bsp", ".git", ".swiftpm", "xtool", ".DS_Store", "node_modules", ".vscode", "Packages"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,8 +181,13 @@ fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 }
 
 #[tauri::command(async)]
-pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
-    let path = Path::new(&path);
+pub fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
+    crate::history::record(&app, Path::new(&path), &contents);
+    write_text(&path, &contents)
+}
+
+fn write_text(path: &str, contents: &str) -> Result<(), String> {
+    let path = Path::new(path);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(err)?;
     }
@@ -438,9 +443,9 @@ mod tests {
         let dir = scratch("roundtrip");
         let file = dir.join("main.swift");
         let body = "Text(\"Café 🚀\")\r\n";
-        write_text_file(text(&file), body.into()).unwrap();
+        write_text(&text(&file), body).unwrap();
         assert_eq!(read_text_file(text(&file)).unwrap(), body);
-        write_text_file(text(&file), "second".into()).unwrap();
+        write_text(&text(&file), "second").unwrap();
         assert_eq!(read_text_file(text(&file)).unwrap(), "second");
         let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["main.swift".to_string()]);

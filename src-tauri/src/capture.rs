@@ -1,10 +1,13 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::Child;
@@ -31,6 +34,20 @@ struct Agent {
 pub struct CaptureState {
     agent: Mutex<Option<Agent>>,
     tool: Mutex<()>,
+    mirror: AtomicU64,
+    mirrors: AtomicU64,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct MirrorFrame {
+    id: u64,
+    data: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct MirrorEnd {
+    id: u64,
+    error: Option<String>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -249,6 +266,7 @@ pub(crate) fn unique(dir: &Path, name: &str, ext: &str) -> PathBuf {
 }
 
 async fn shoot(exe: &Path, port: u16, udid: &str, path: &Path) -> Result<(), String> {
+    let _ = tokio::fs::remove_file(path).await;
     let run = env::command(exe)
         .arg("screenshot")
         .arg(format!("--udid={udid}"))
@@ -305,7 +323,7 @@ pub async fn iphone_screenshot(app: AppHandle, state: State<'_, CaptureState>, u
         return Err(t!("err.previewGone"));
     }
     let port = agent(&app, &state, &exe).await?;
-    let modern = os.as_deref().and_then(|v| v.split('.').next()?.trim().parse::<u32>().ok()).map_or(true, |major| major >= 17);
+    let modern = ios_major(os.as_deref()).is_none_or(|major| major >= 17);
     if modern {
         wait_for_tunnel(port, &udid).await;
     }
@@ -325,7 +343,174 @@ pub async fn iphone_screenshot(app: AppHandle, state: State<'_, CaptureState>, u
     Ok(path.to_string_lossy().into_owned())
 }
 
+const MIRROR_WIDTH: usize = 640;
+
+fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let channels = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        _ => return None,
+    };
+    let (width, height) = (info.width as usize, info.height as usize);
+    let k = width.div_ceil(MIRROR_WIDTH).max(1);
+    if k == 1 {
+        return None;
+    }
+    let (w, h) = (width / k, height / k);
+    let mut out = vec![0u8; w * h * 3];
+    let area = (k * k) as u32;
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 3];
+            for dy in 0..k {
+                let row = &buf[(y * k + dy) * info.line_size..];
+                for dx in 0..k {
+                    let p = (x * k + dx) * channels;
+                    if channels >= 3 {
+                        acc[0] += row[p] as u32;
+                        acc[1] += row[p + 1] as u32;
+                        acc[2] += row[p + 2] as u32;
+                    } else {
+                        let v = row[p] as u32;
+                        acc[0] += v;
+                        acc[1] += v;
+                        acc[2] += v;
+                    }
+                }
+            }
+            let o = (y * w + x) * 3;
+            for c in 0..3 {
+                out[o + c] = (acc[c] / area) as u8;
+            }
+        }
+    }
+    let mut data = Vec::with_capacity(w * h);
+    {
+        let mut encoder = png::Encoder::new(&mut data, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&out).ok()?;
+    }
+    Some(data)
+}
+
+fn ios_major(os: Option<&str>) -> Option<u32> {
+    os?.split('.').next()?.trim().parse().ok()
+}
+
+async fn touch_agent(state: &CaptureState) {
+    if let Some(agent) = state.agent.lock().await.as_mut() {
+        agent.used = Instant::now();
+    }
+}
+
+async fn mirror_loop(app: AppHandle, exe: PathBuf, port: u16, udid: String, id: u64) {
+    let state = app.state::<CaptureState>();
+    let dir = match app.path().app_cache_dir() {
+        Ok(d) => d.join("mirror"),
+        Err(e) => {
+            let _ = app.emit("mirror://end", MirrorEnd { id, error: Some(e.to_string()) });
+            return;
+        }
+    };
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let path = dir.join(format!("frame-{id}.png"));
+    let mut last: Option<Vec<u8>> = None;
+    let mut failures = 0u32;
+    let mut mounted = false;
+    let mut error = None;
+    while state.mirror.load(Ordering::SeqCst) == id {
+        let started = Instant::now();
+        match shoot(&exe, port, &udid, &path).await {
+            Ok(()) => {
+                failures = 0;
+                if let Ok(bytes) = tokio::fs::read(&path).await {
+                    let hash = Sha256::digest(&bytes).to_vec();
+                    if last.as_ref() != Some(&hash) && state.mirror.load(Ordering::SeqCst) == id {
+                        last = Some(hash);
+                        let app = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let small = shrink(&bytes).unwrap_or(bytes);
+                            if app.state::<CaptureState>().mirror.load(Ordering::SeqCst) == id {
+                                let data = base64::engine::general_purpose::STANDARD.encode(&small);
+                                let _ = app.emit("mirror://frame", MirrorFrame { id, data });
+                            }
+                        });
+                    }
+                }
+                touch_agent(&state).await;
+            }
+            Err(e) => {
+                failures += 1;
+                if !mounted {
+                    mounted = true;
+                    mount_image(&app, &exe, &udid).await;
+                } else if failures >= 4 || !attached(&exe, &udid).await {
+                    error = Some(if e.is_empty() { t!("err.previewGone") } else { t!("err.captureFailed", error = e) });
+                    break;
+                }
+                sleep(Duration::from_millis(600)).await;
+            }
+        }
+        let spent = started.elapsed();
+        if spent < Duration::from_millis(150) {
+            sleep(Duration::from_millis(150) - spent).await;
+        }
+    }
+    let _ = tokio::fs::remove_file(&path).await;
+    let _ = state.mirror.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    let _ = app.emit("mirror://end", MirrorEnd { id, error });
+}
+
+#[tauri::command]
+pub async fn mirror_start(app: AppHandle, state: State<'_, CaptureState>, udid: String, os: Option<String>) -> Result<u64, String> {
+    if !valid_udid(&udid) {
+        return Err(t!("err.invalidDevice"));
+    }
+    let id = state.mirrors.fetch_add(1, Ordering::SeqCst) + 1;
+    state.mirror.store(id, Ordering::SeqCst);
+    let ready = async {
+        let exe = tool(&app, &state).await?;
+        if !attached(&exe, &udid).await {
+            return Err(t!("err.previewGone"));
+        }
+        let port = agent(&app, &state, &exe).await?;
+        if ios_major(os.as_deref()).is_none_or(|major| major >= 17) {
+            wait_for_tunnel(port, &udid).await;
+        }
+        Ok((exe, port))
+    }
+    .await;
+    let (exe, port) = match ready {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = state.mirror.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    if state.mirror.load(Ordering::SeqCst) != id {
+        return Ok(id);
+    }
+    tauri::async_runtime::spawn(mirror_loop(app.clone(), exe, port, udid, id));
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn mirror_stop(state: State<'_, CaptureState>, id: u64) {
+    let _ = state.mirror.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
 pub async fn shutdown(app: &AppHandle) {
+    app.state::<CaptureState>().mirror.store(0, Ordering::SeqCst);
     let agent = app.state::<CaptureState>().agent.lock().await.take();
     if let Some(agent) = agent {
         stop(agent).await;
@@ -343,6 +528,41 @@ mod tests {
         assert!(name.ends_with(".png"));
         assert!(file_name("../..\\:*?", "mp4").starts_with("iPhone "));
         assert!(!file_name("a/b\\c", "png").contains(['/', '\\']));
+    }
+
+    fn sample_png(width: u32, height: u32) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                pixels.extend_from_slice(&[(x % 256) as u8, (y % 256) as u8, 200, 255]);
+            }
+        }
+        let mut data = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut data, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        }
+        data
+    }
+
+    #[test]
+    fn shrinks_large_screenshots() {
+        let small = shrink(&sample_png(1170, 2532)).expect("shrunk");
+        let decoder = png::Decoder::new(std::io::Cursor::new(&small[..]));
+        let reader = decoder.read_info().unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (585, 1266));
+        assert!(shrink(&sample_png(400, 800)).is_none());
+        assert!(shrink(b"not a png").is_none());
+    }
+
+    #[test]
+    fn reads_the_ios_major_version() {
+        assert_eq!(ios_major(Some("27.2.1")), Some(27));
+        assert_eq!(ios_major(Some("16.7")), Some(16));
+        assert_eq!(ios_major(Some("")), None);
+        assert_eq!(ios_major(None), None);
     }
 
     #[test]

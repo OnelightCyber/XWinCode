@@ -3,7 +3,7 @@ import { ArrowDownToDot, ArrowUpFromDot, ChevronDown, ChevronRight, CornerDownLe
 import { keys, t } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
 import { relative, wslToWindows } from "../lib/paths";
-import { debugContinue, debugPause, debugStepIn, debugStepOut, debugStepOver, selectFrame, stopDebugging, toggleVar, useDebug, type DebugVar } from "../lib/debugger";
+import { addWatch, debugContinue, debugPause, debugStepIn, debugStepOut, debugStepOver, removeWatch, selectFrame, stopDebugging, toggleVar, useDebug, type DebugVar } from "../lib/debugger";
 import { useStore } from "../lib/store";
 import type { LogLine } from "../lib/types";
 import { Seg } from "./Controls";
@@ -294,6 +294,79 @@ function VarRows({ vars, depth }: { vars: DebugVar[]; depth: number }) {
   );
 }
 
+function Watches() {
+  const watches = useDebug((s) => s.watches);
+  const values = useDebug((s) => s.watchValues);
+  const status = useDebug((s) => s.status);
+  const open = useDebug((s) => s.open);
+  const all = useDebug((s) => s.vars);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  const commit = () => {
+    if (draft.trim()) addWatch(draft);
+    setDraft("");
+    setAdding(false);
+  };
+  return (
+    <>
+      <div className="dbg-head dbg-head-row">
+        {t("debug.watches")}
+        <button className="icon-btn" title={t("debug.addWatch")} onClick={() => setAdding(true)}>
+          <Plus size={12} />
+        </button>
+      </div>
+      <div className="dbg-watches">
+        {watches.map((w) => {
+          const v = values[w];
+          const ref = v?.ref ?? 0;
+          return (
+            <div key={w}>
+              <div className={`dbg-var watch${v?.error ? " error" : ""}`} onClick={() => ref > 0 && toggleVar(ref)}>
+                <span className="dbg-chev">{ref > 0 ? open[ref] ? <ChevronDown size={11} /> : <ChevronRight size={11} /> : null}</span>
+                <span className="dbg-name">{w}</span>
+                <span className="dbg-value" title={v?.value}>
+                  {status === "paused" ? (v ? v.value : "…") : "—"}
+                </span>
+                <button
+                  className="icon-btn dbg-x"
+                  title={t("debug.removeWatch")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeWatch(w);
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+              {ref > 0 && open[ref] && all[ref] && <VarRows vars={all[ref]} depth={1} />}
+            </div>
+          );
+        })}
+        {adding && (
+          <input
+            className="dbg-watch-input"
+            autoFocus
+            spellCheck={false}
+            placeholder={t("debug.watchPlaceholder")}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") {
+                setDraft("");
+                setAdding(false);
+              }
+            }}
+          />
+        )}
+        {!watches.length && !adding && <div className="dbg-none">{t("debug.noWatches")}</div>}
+      </div>
+    </>
+  );
+}
+
 function DebugSidebar() {
   const status = useDebug((s) => s.status);
   const frames = useDebug((s) => s.frames);
@@ -303,6 +376,7 @@ function DebugSidebar() {
   const open = useDebug((s) => s.open);
   return (
     <div className="dbg-side">
+      <Watches />
       {status !== "paused" ? (
         <div className="dbg-empty">{t(`debug.status.${status}` as Parameters<typeof t>[0])}</div>
       ) : (

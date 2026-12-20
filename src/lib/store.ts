@@ -6,7 +6,7 @@ import { api, errorMessage } from "./ipc";
 import { setGitContext, touchGitMarks } from "./git";
 import { formatModel, startLsp, stopLsp } from "./lsp";
 import { allDocs, createDoc, disposeAll, disposeDoc, getDoc, isDirty, markSaved, moveDoc, syncDoc } from "./models";
-import { basename, dirname, isImagePath, join, normalize, samePath } from "./paths";
+import { basename, dirname, isImagePath, join, normalize, relative, samePath } from "./paths";
 import { findUpdate, installUpdate, type UpdateInfo } from "./updater";
 import type {
   BuildAction,
@@ -33,8 +33,8 @@ export interface TerminalTab {
   shell: "powershell" | "cmd" | "wsl";
   title: string;
 }
-export type NavTab = "project" | "git" | "search" | "issues";
-export type SettingsTab = "general" | "appearance" | "editor" | "terminal" | "build" | "devices" | "tools" | "shortcuts" | "about";
+export type NavTab = "project" | "git" | "search" | "issues" | "tests";
+export type SettingsTab = "general" | "appearance" | "editor" | "terminal" | "build" | "devices" | "ai" | "tools" | "shortcuts" | "about";
 export type WslState = "idle" | "starting" | "ready" | "error";
 export type DebugTab = "console" | "device" | number;
 export type DeviceLogState = "off" | "starting" | "live" | "error" | "missing";
@@ -43,6 +43,12 @@ export type UpdateState = "idle" | "checking" | "none" | "available" | "download
 export interface ToastAction {
   label: string;
   run: () => void;
+}
+
+export interface CompareSource {
+  id: string;
+  time: number;
+  text: string;
 }
 
 export interface Toast {
@@ -91,6 +97,7 @@ interface State {
   navigator: boolean;
   debugArea: boolean;
   inspector: boolean;
+  assistant: boolean;
   navTab: NavTab;
   sheet: Sheet;
   settingsTab: SettingsTab;
@@ -118,6 +125,7 @@ interface State {
   gitBusy: boolean;
   fsTick: number;
   compare: string | null;
+  compareSource: CompareSource | null;
   side: string | null;
   sideFocus: boolean;
 
@@ -131,6 +139,7 @@ interface Actions {
   init(): Promise<void>;
   updateSettings(patch: Partial<Settings>): Promise<void>;
   openProject(path: string): Promise<void>;
+  loadProject(info: ProjectInfo): Promise<void>;
   setProject(info: ProjectInfo): Promise<void>;
   ensureTrusted(): Promise<boolean>;
   toggleCanvas(open?: boolean): void;
@@ -146,12 +155,12 @@ interface Actions {
   save(path?: string, options?: { format?: boolean }): Promise<boolean>;
   saveAll(): Promise<boolean>;
   syncDisk(): Promise<void>;
-  build(action: BuildAction): Promise<void>;
+  build(action: BuildAction, filter?: string): Promise<void>;
   stop(): Promise<void>;
   refreshDevices(): Promise<void>;
   setDestination(d: Destination): void;
   setConfiguration(c: Configuration): void;
-  toggle(panel: "navigator" | "debugArea" | "inspector"): void;
+  toggle(panel: "navigator" | "debugArea" | "inspector" | "assistant"): void;
   setNavTab(tab: NavTab): void;
   openSheet(s: Sheet, tab?: SettingsTab): void;
   checkToolchain(): Promise<void>;
@@ -182,7 +191,7 @@ interface Actions {
   refreshGit(): Promise<void>;
   scheduleGit(): void;
   gitRun<T>(op: (root: string) => Promise<T>): Promise<T | undefined>;
-  setCompare(path: string | null): void;
+  setCompare(path: string | null, source?: CompareSource | null): void;
   openBeside(path?: string): Promise<void>;
   closeBeside(): void;
   setSideFocus(on: boolean): void;
@@ -209,6 +218,30 @@ let gitFlight: Promise<void> | null = null;
 let gitAgain = false;
 let gitTimer = 0;
 let trustFlow: Promise<boolean> | null = null;
+let restoring = false;
+
+interface Session {
+  tabs: string[];
+  active: string | null;
+}
+
+const sessionKey = (root: string) => `xwc.session:${k(root)}`;
+
+function readSession(root: string): Session | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(sessionKey(root)) ?? "null") as Session | null;
+    return raw && Array.isArray(raw.tabs) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(root: string, tabs: string[], active: string | null) {
+  try {
+    const session: Session = { tabs: tabs.map((p) => relative(root, p)), active: active ? relative(root, active) : null };
+    localStorage.setItem(sessionKey(root), JSON.stringify(session));
+  } catch {}
+}
 
 function defaultDestination(project: ProjectInfo, devices: Device[]): Destination {
   if (project.kind !== "iosApp") return { kind: "local" };
@@ -271,6 +304,7 @@ export const useStore = create<Store>((set, get) => ({
   navigator: true,
   debugArea: true,
   inspector: true,
+  assistant: false,
   navTab: "project",
   sheet: null,
   settingsTab: "general",
@@ -297,6 +331,7 @@ export const useStore = create<Store>((set, get) => ({
   gitBusy: false,
   fsTick: 0,
   compare: null,
+  compareSource: null,
   side: null,
   sideFocus: false,
 
@@ -363,6 +398,17 @@ export const useStore = create<Store>((set, get) => ({
 
   async setProject(info) {
     if (get().project && !(await get().closeProject())) return;
+    restoring = true;
+    try {
+      await get().loadProject(info);
+    } finally {
+      restoring = false;
+    }
+    const { project, tabs, active } = get();
+    if (project) writeSession(project.root, tabs, active);
+  },
+
+  async loadProject(info) {
     const root = info.root;
     const trusted = await api.projectTrusted(root).catch(() => false);
     set({
@@ -395,8 +441,15 @@ export const useStore = create<Store>((set, get) => ({
       }
     }
     const files = await api.listFiles(root).catch(() => [] as string[]);
-    const main = mainFile(info, files);
-    if (main) await get().openFile(main);
+    const session = readSession(root);
+    const saved = (session?.tabs ?? []).map((rel) => files.find((f) => samePath(f, join(root, rel)))).filter((f): f is string => !!f);
+    for (const file of saved) await get().openFile(file);
+    const savedActive = session?.active ? get().tabs.find((p) => samePath(p, join(root, session.active!))) : undefined;
+    if (savedActive) get().setActive(savedActive);
+    if (!get().tabs.length) {
+      const main = mainFile(info, files);
+      if (main) await get().openFile(main);
+    }
     const s = await api.getSettings().catch(() => null);
     if (s) set({ settings: s });
     document.title = `${info.name} — XWinCode`;
@@ -556,6 +609,7 @@ export const useStore = create<Store>((set, get) => ({
         markSaved(target, version, text);
         get().touchDirty();
       }
+      window.dispatchEvent(new CustomEvent("xwc:saved", { detail: target }));
       get().scheduleGit();
       return true;
     })();
@@ -648,7 +702,8 @@ export const useStore = create<Store>((set, get) => ({
     }
   },
 
-  setCompare(path) {
+  setCompare(path, source = null) {
+    set({ compareSource: path ? source : null });
     set({ compare: path });
   },
 
@@ -677,7 +732,7 @@ export const useStore = create<Store>((set, get) => ({
     if (get().sideFocus !== on) set({ sideFocus: on });
   },
 
-  async build(action) {
+  async build(action, filter) {
     const { project, configuration, destination } = get();
     if (!project) return;
     if (!(await get().ensureTrusted())) {
@@ -697,7 +752,7 @@ export const useStore = create<Store>((set, get) => ({
     };
     set({ task: { id: -1, label: actionLabel(action), command: "", action, status: "running", startedAt: Date.now(), target } });
     try {
-      const id = await api.startBuild({ root: project.root, action, configuration, destination });
+      const id = await api.startBuild({ root: project.root, action, configuration, destination, ...(filter ? { filter } : {}) });
       const current = get().task;
       if (current && current.id === -1) set({ task: { ...current, id } });
     } catch (e) {
@@ -1028,6 +1083,8 @@ const ACTION_KEYS: Record<TaskState["action"], TKey> = {
   test: "action.test",
   clean: "action.clean",
   archive: "action.archive",
+  resolve: "action.resolve",
+  update: "action.update",
   install: "action.install",
   setup: "action.setup",
 };
@@ -1042,6 +1099,8 @@ const RESULT_KEYS: Record<TaskState["action"], Record<"ok" | "failed" | "stopped
   test: { ok: "result.test.ok", failed: "result.test.failed", stopped: "result.test.stopped" },
   clean: { ok: "result.clean.ok", failed: "result.clean.failed", stopped: "result.clean.stopped" },
   archive: { ok: "result.archive.ok", failed: "result.archive.failed", stopped: "result.archive.stopped" },
+  resolve: { ok: "result.resolve.ok", failed: "result.resolve.failed", stopped: "result.resolve.stopped" },
+  update: { ok: "result.update.ok", failed: "result.update.failed", stopped: "result.update.stopped" },
   install: { ok: "result.install.ok", failed: "result.install.failed", stopped: "result.install.stopped" },
   setup: { ok: "result.setup.ok", failed: "result.setup.failed", stopped: "result.setup.stopped" },
 };
@@ -1060,5 +1119,11 @@ export function destinationLabel(d: Destination): string {
       return d.name;
   }
 }
+
+useStore.subscribe((s, prev) => {
+  if (restoring || !s.project || s.project !== prev.project) return;
+  if (s.tabs === prev.tabs && s.active === prev.active) return;
+  writeSession(s.project.root, s.tabs, s.active);
+});
 
 export { join };

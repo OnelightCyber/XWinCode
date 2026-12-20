@@ -1,5 +1,6 @@
 import { openProjectDialog } from "../components/Welcome";
 import { t, type TKey } from "../i18n";
+import { askAboutSelection, fixWithAi } from "./ai";
 import { requestClose } from "./appWindow";
 import { clearBreakpoints, debugContinue, debugStepIn, debugStepOut, debugStepOver, runOrDebug, startDebugging, stopDebugging, toggleBreakpoint, useDebug } from "./debugger";
 import { useStore } from "./store";
@@ -9,7 +10,8 @@ export interface Command {
   id: string;
   readonly label: string;
   readonly group: string;
-  shortcut?: string;
+  readonly shortcut?: string;
+  readonly defaultShortcut?: string;
   needsProject?: boolean;
   run: () => void;
 }
@@ -32,7 +34,12 @@ function cmd(
     get group() {
       return t(group);
     },
-    ...extra,
+    get shortcut() {
+      const own = st().settings?.shortcuts?.[id];
+      return own === undefined ? extra.shortcut : own || undefined;
+    },
+    defaultShortcut: extra.shortcut,
+    needsProject: extra.needsProject,
     run,
   };
 }
@@ -76,6 +83,9 @@ export const commands: Record<string, Command> = {
   toggleNavigator: cmd("toggleNavigator", "cmd.toggleNavigator", "group.view", () => st().toggle("navigator"), { shortcut: "Ctrl+0" }),
   toggleDebug: cmd("toggleDebug", "cmd.toggleDebug", "group.view", () => st().toggle("debugArea"), { shortcut: "Ctrl+Shift+Y" }),
   toggleInspector: cmd("toggleInspector", "cmd.toggleInspector", "group.view", () => st().toggle("inspector"), { shortcut: "Ctrl+Alt+0" }),
+  toggleAssistant: cmd("toggleAssistant", "cmd.toggleAssistant", "group.view", () => st().toggle("assistant"), { shortcut: "Ctrl+Shift+I", needsProject: true }),
+  askAssistant: cmd("askAssistant", "cmd.askAssistant", "group.view", () => askAboutSelection(), { needsProject: true }),
+  fixWithAi: cmd("fixWithAi", "cmd.fixWithAi", "group.product", () => void fixWithAi(st().diagnostics.filter((d) => d.severity === "error")), { needsProject: true }),
   library: cmd("library", "cmd.library", "group.view", () => st().openSheet("library"), { shortcut: "Ctrl+Shift+L", needsProject: true }),
   canvas: cmd("canvas", "cmd.canvas", "group.view", () => st().toggleCanvas(), { shortcut: "Ctrl+Alt+Enter", needsProject: true }),
   splitEditor: cmd("splitEditor", "cmd.splitEditor", "group.view", () => (st().side ? st().closeBeside() : void st().openBeside()), { shortcut: "Ctrl+\\", needsProject: true }),
@@ -93,6 +103,7 @@ export const commands: Record<string, Command> = {
   ),
   navGit: cmd("navGit", "cmd.navGit", "group.navigate", () => st().setNavTab("git"), { shortcut: "Ctrl+2", needsProject: true }),
   navIssues: cmd("navIssues", "cmd.navIssues", "group.navigate", () => st().setNavTab("issues"), { shortcut: "Ctrl+5" }),
+  navTests: cmd("navTests", "cmd.navTests", "group.navigate", () => st().setNavTab("tests"), { shortcut: "Ctrl+6", needsProject: true }),
   nextTab: cmd("nextTab", "cmd.nextTab", "group.navigate", () => cycleTab(1), { shortcut: "Ctrl+Tab" }),
   prevTab: cmd("prevTab", "cmd.prevTab", "group.navigate", () => cycleTab(-1), { shortcut: "Ctrl+Shift+Tab" }),
 
@@ -115,76 +126,54 @@ function cycleTab(dir: 1 | -1) {
   setActive(tabs[(i + dir + tabs.length) % tabs.length]);
 }
 
-function match(e: KeyboardEvent): string | null {
-  const ctrl = e.ctrlKey || e.metaKey;
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const digit = /^Digit(\d)$/.exec(e.code)?.[1] ?? /^Numpad(\d)$/.exec(e.code)?.[1];
+const ALIASES: Record<string, string> = { "Ctrl+Shift+O": "quickOpen", "Shift+F5": "stop" };
+const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock"]);
+let recording = false;
 
-  if (e.key === "F5" && !ctrl) return e.shiftKey ? "stop" : useDebug.getState().status === "paused" ? "continue" : "run";
-  if (e.key === "F9" && !ctrl && !e.shiftKey) return "toggleBreakpoint";
-  if (e.key === "F10" && !ctrl) return "stepOver";
-  if (e.key === "F11" && !ctrl) return e.shiftKey ? "stepOut" : "stepIn";
-  if (!ctrl) return null;
-  if (key === "Tab") return e.shiftKey ? "prevTab" : "nextTab";
-  if (digit !== undefined) {
-    if (digit === "0") return e.altKey ? "toggleInspector" : "toggleNavigator";
-    if (digit === "1" && !e.shiftKey) return "navProject";
-    if (digit === "5" && !e.shiftKey) return "navIssues";
-    if (digit === "2") return e.shiftKey ? "devices" : "navGit";
-    return null;
+export function setShortcutRecording(on: boolean) {
+  recording = on;
+}
+
+function keyName(e: KeyboardEvent): string | null {
+  if (MODIFIERS.has(e.key)) return null;
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
+  if (digit !== undefined) return digit;
+  if (e.key.length === 1 && /[a-z]/i.test(e.key)) return e.key.toUpperCase();
+  if (e.code === "Backslash") return "\\";
+  if (e.code === "Period" || e.key === ".") return ".";
+  if (e.code === "Comma" || e.key === ",") return ",";
+  if (e.key === " ") return "Space";
+  if (e.key.length === 1) return e.key.toUpperCase();
+  return e.key;
+}
+
+export function comboOf(e: KeyboardEvent): string | null {
+  const key = keyName(e);
+  if (!key) return null;
+  return [e.ctrlKey || e.metaKey ? "Ctrl" : "", e.altKey ? "Alt" : "", e.shiftKey ? "Shift" : "", key].filter(Boolean).join("+");
+}
+
+export const isBindable = (combo: string) => /^(Ctrl|Alt)\+/.test(combo) || /^(Shift\+)?F\d{1,2}$/.test(combo);
+
+function match(e: KeyboardEvent): string | null {
+  const combo = comboOf(e);
+  if (!combo || !isBindable(combo)) return null;
+  const map = new Map<string, string>();
+  for (const c of Object.values(commands)) {
+    const s = c.shortcut;
+    if (s && !map.has(s)) map.set(s, c.id);
   }
-  if (e.code === "Backslash" && !e.shiftKey && !e.altKey) return "splitEditor";
-  if (key === "." || e.code === "Period") return "stop";
-  if (key === ",") return "settings";
-  if (e.altKey && key === "s") return "saveAll";
-  if (e.altKey) return null;
-  if (e.shiftKey) {
-    switch (key) {
-      case "n":
-        return "newProject";
-      case "k":
-        return "clean";
-      case "a":
-        return "archive";
-      case "y":
-        return "toggleDebug";
-      case "f":
-        return "findInProject";
-      case "o":
-        return "quickOpen";
-      case "t":
-        return "newTerminal";
-      case "p":
-        return "commandPalette";
-      case "l":
-        return "library";
-      case "c":
-        return "deviceConsole";
-    }
-    return null;
+  let id: string | undefined = map.get(combo) ?? ALIASES[combo];
+  if (!id && e.shiftKey) {
+    const loose = combo.replace("Shift+", "");
+    if (/[^A-Za-z0-9]$/.test(loose)) id = map.get(loose);
   }
-  switch (key) {
-    case "n":
-      return "newFile";
-    case "o":
-      return "openProject";
-    case "s":
-      return "save";
-    case "w":
-      return "closeTab";
-    case "p":
-      return "quickOpen";
-    case "b":
-      return "build";
-    case "r":
-      return "run";
-    case "u":
-      return "test";
-  }
-  return null;
+  if (id === "continue" && useDebug.getState().status !== "paused") return "run";
+  return id ?? null;
 }
 
 export function handleKeydown(e: KeyboardEvent) {
+  if (recording) return;
   if (e.key === "Escape") {
     const s = st();
     if (s.sheet && !document.querySelector(".menu")) {

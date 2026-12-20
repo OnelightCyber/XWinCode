@@ -16,20 +16,23 @@ import {
   Search,
   Settings2,
   Smartphone,
+  Sparkles,
   SquareTerminal,
   Wrench,
   X,
 } from "lucide-react";
 import logo from "../assets/logo.svg";
 import { keys, LANGUAGES, t, tn, type TKey } from "../i18n";
-import { commands } from "../lib/commands";
+import { AI_PROVIDERS, CLAUDE_MODELS, EFFORTS, modelOf, providerInfo, providerName, providerUrl } from "../lib/ai";
+import { comboOf, commands, isBindable, setShortcutRecording } from "../lib/commands";
 import { pickFile, pickFolder } from "../lib/dialogs";
 import { EDITOR_FONTS, editorFontFamily } from "../lib/fonts";
 import { useAppVersion } from "../lib/format";
 import { api, errorMessage } from "../lib/ipc";
 import { openExternal } from "../lib/links";
+import { join } from "../lib/paths";
 import { useStore, type SettingsTab } from "../lib/store";
-import type { Settings, ToolComponent } from "../lib/types";
+import type { AiKeyStatus, AiProvider, Settings, ToolComponent } from "../lib/types";
 import { Seg, Select, Slider, Switch } from "./Controls";
 import { installIphoneTools } from "./DeviceConsole";
 
@@ -287,6 +290,9 @@ function EditorPrefs({ s }: { s: Settings }) {
         </Row>
         <Row label={t("set.wordWrap")}>
           <Switch on={s.wordWrap} onChange={(v) => update({ wordWrap: v })} />
+        </Row>
+        <Row label={t("set.inlineBlame")} hint={t("set.inlineBlame.hint")}>
+          <Switch on={s.inlineBlame} onChange={(v) => update({ inlineBlame: v })} />
         </Row>
       </Group>
       <Group title={t("set.typing")}>
@@ -636,29 +642,92 @@ function Keys({ shortcut }: { shortcut: string }) {
   );
 }
 
+const NO_SHORTCUTS: Record<string, string> = {};
+
 function Shortcuts() {
+  const own = useStore((st) => st.settings?.shortcuts ?? NO_SHORTCUTS);
+  const toast = useStore((st) => st.toast);
   const [q, setQ] = useState("");
+  const [rec, setRec] = useState<string | null>(null);
+
+  const assign = (id: string, combo: string) => {
+    const next = { ...own };
+    if (combo) {
+      for (const c of Object.values(commands)) {
+        if (c.id !== id && c.shortcut === combo) {
+          if (c.defaultShortcut) next[c.id] = "";
+          else delete next[c.id];
+          toast("info", t("set.shortcuts.moved", { keys: keys(combo), command: c.label }));
+        }
+      }
+    }
+    if (combo === (commands[id].defaultShortcut ?? "")) delete next[id];
+    else next[id] = combo;
+    update({ shortcuts: next });
+  };
+
+  useEffect(() => {
+    setShortcutRecording(rec !== null);
+    if (!rec) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setRec(null);
+      if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        assign(rec, "");
+        return setRec(null);
+      }
+      const combo = comboOf(e);
+      if (!combo || !isBindable(combo)) return;
+      assign(rec, combo);
+      setRec(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      setShortcutRecording(false);
+    };
+  }, [rec, own]);
+
   const groups = useMemo(() => {
-    const m = new Map<string, { label: string; shortcut: string }[]>();
+    const m = new Map<string, { id: string; label: string; shortcut?: string }[]>();
     const query = q.trim().toLowerCase();
     for (const c of Object.values(commands)) {
-      if (!c.shortcut) continue;
-      if (query && !`${c.label} ${keys(c.shortcut)} ${c.group}`.toLowerCase().includes(query)) continue;
-      m.set(c.group, [...(m.get(c.group) ?? []), { label: c.label, shortcut: c.shortcut }]);
+      const shortcut = c.shortcut;
+      if (query && !`${c.label} ${shortcut ? keys(shortcut) : ""} ${c.group}`.toLowerCase().includes(query)) continue;
+      m.set(c.group, [...(m.get(c.group) ?? []), { id: c.id, label: c.label, shortcut }]);
     }
     return [...m.entries()];
-  }, [q]);
+  }, [q, own]);
+
+  const changed = Object.keys(own).length;
   return (
     <>
-      <div className="field set-search">
-        <Search size={13} />
-        <input placeholder={t("set.shortcuts.search")} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="row" style={{ gap: 8 }}>
+        <div className="field set-search grow">
+          <Search size={13} />
+          <input placeholder={t("set.shortcuts.search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        {changed > 0 && (
+          <button className="btn small" onClick={() => update({ shortcuts: {} })}>
+            <RotateCcw size={12} /> {t("set.shortcuts.resetAll")}
+          </button>
+        )}
       </div>
       {groups.map(([g, list]) => (
         <Group key={g} title={g}>
           {list.map((c) => (
-            <Row key={c.label} label={c.label}>
-              <Keys shortcut={c.shortcut} />
+            <Row key={c.id} label={c.label}>
+              <div className="row" style={{ gap: 6 }}>
+                {own[c.id] !== undefined && (
+                  <button className="icon-btn" title={t("set.shortcuts.reset")} onClick={() => assign(c.id, commands[c.id].defaultShortcut ?? "")}>
+                    <RotateCcw size={12} />
+                  </button>
+                )}
+                <button className={`set-shortcut${rec === c.id ? " recording" : ""}${own[c.id] !== undefined ? " changed" : ""}`} title={t("set.shortcuts.edit")} onClick={() => setRec(rec === c.id ? null : c.id)}>
+                  {rec === c.id ? t("set.shortcuts.record") : c.shortcut ? <Keys shortcut={c.shortcut} /> : <span className="faint">{t("set.shortcuts.unset")}</span>}
+                </button>
+              </div>
             </Row>
           ))}
         </Group>
@@ -717,6 +786,194 @@ function About() {
   );
 }
 
+const RULES_TEMPLATE = `# Project rules
+
+- Write SwiftUI for iOS 17 and later.
+- Keep views small and move logic into @Observable models.
+- Every user-facing string goes through String(localized:).
+`;
+
+function AiPrefs({ s }: { s: Settings }) {
+  const project = useStore((st) => st.project);
+  const { toast, openFile, openSheet, refreshTree } = useStore.getState();
+  const [keys, setKeys] = useState<AiKeyStatus | null>(null);
+  const [key, setKey] = useState("");
+  const [models, setModels] = useState<string[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [rules, setRules] = useState<boolean | null>(null);
+  const info = providerInfo(s.aiProvider);
+  const claude = s.aiProvider === "claude";
+  const url = providerUrl(s);
+  const model = modelOf(s);
+  const hasKey = !!keys?.keys.includes(s.aiProvider);
+  const rulesPath = project ? join(project.root, "AGENTS.md") : null;
+
+  const refreshKeys = () => {
+    void api
+      .aiKeys()
+      .then(setKeys)
+      .catch(() => setKeys(null));
+  };
+  useEffect(refreshKeys, []);
+
+  useEffect(() => {
+    if (!rulesPath) return;
+    void api
+      .pathExists(rulesPath)
+      .then(setRules)
+      .catch(() => setRules(null));
+  }, [rulesPath]);
+
+  const loadModels = async (quiet: boolean) => {
+    if (claude) return;
+    setLoading(true);
+    try {
+      setModels(await api.aiModels(s.aiProvider, url));
+    } catch (e) {
+      setModels(null);
+      if (!quiet) toast("error", errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setModels(null);
+    setKey("");
+    if (claude) return;
+    if (info.key === "required" ? hasKey : !!url?.trim()) void loadModels(true);
+  }, [s.aiProvider, hasKey]);
+
+  const saveKey = async (value: string) => {
+    if (info.key === "none") return;
+    try {
+      await api.aiSetKey(s.aiProvider, value);
+      setKey("");
+      refreshKeys();
+      toast("success", t(value ? "set.ai.key.savedToast" : "set.ai.key.removedToast"));
+    } catch (e) {
+      toast("error", errorMessage(e));
+    }
+  };
+
+  const openRules = async () => {
+    if (!rulesPath) return;
+    try {
+      if (!rules) {
+        await api.writeTextFile(rulesPath, RULES_TEMPLATE);
+        await refreshTree();
+      }
+      openSheet(null);
+      await openFile(rulesPath);
+    } catch (e) {
+      toast("error", errorMessage(e));
+    }
+  };
+
+  const setModel = (value: string) => update({ aiModels: { ...s.aiModels, [s.aiProvider]: value } });
+  const keyReady = hasKey || (claude && !!keys?.claudeEnv);
+  const keyHint = hasKey
+    ? t("set.ai.key.saved")
+    : claude && keys?.claudeEnv
+      ? t("set.ai.key.env")
+      : claude
+        ? t("set.ai.key.none.claude")
+        : info.key === "optional"
+          ? t("set.ai.key.optional")
+          : t("set.ai.key.none", { name: info.name });
+  const providerHint = claude ? t("set.ai.provider.claude") : s.aiProvider === "local" ? t("set.ai.provider.local") : s.aiProvider === "custom" ? t("set.ai.provider.custom") : t("set.ai.provider.hosted", { name: info.name });
+  const modelOptions = models ? [...new Set([...(model ? [model] : []), ...models])] : [];
+
+  return (
+    <>
+      <Group title={t("set.ai.provider")} footer={t("set.ai.privacy")}>
+        <Row label={t("set.ai.provider")} hint={providerHint}>
+          <Select<AiProvider> value={s.aiProvider} width={220} options={AI_PROVIDERS.map((p) => ({ value: p.id, label: providerName(p.id) }))} onChange={(v) => update({ aiProvider: v })} />
+        </Row>
+        {url !== null && (
+          <Row label={t("set.ai.url")} hint={t(s.aiProvider === "local" ? "set.ai.url.hint" : "set.ai.url.customHint")}>
+            <input
+              className="input"
+              style={{ width: 240 }}
+              spellCheck={false}
+              placeholder="https://…/v1"
+              value={url}
+              onChange={(e) => update(s.aiProvider === "local" ? { aiLocalUrl: e.target.value } : { aiCustomUrl: e.target.value })}
+              onBlur={() => void loadModels(true)}
+            />
+          </Row>
+        )}
+        {info.key !== "none" && (
+          <Row label={t("set.ai.key")} hint={<span className={`set-key-state${keyReady ? " ok" : ""}`}>{keyHint}</span>}>
+            <div className="set-key">
+              <input
+                className="input"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={hasKey ? "••••••••••••" : (info.keyHint ?? "…")}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && key.trim() && void saveKey(key)}
+              />
+              {key.trim() ? (
+                <button className="btn small primary" onClick={() => void saveKey(key)}>
+                  {t("common.save")}
+                </button>
+              ) : hasKey ? (
+                <button className="btn small ghost" onClick={() => void saveKey("")}>
+                  {t("set.ai.key.remove")}
+                </button>
+              ) : info.keyUrl ? (
+                <button className="btn small ghost" onClick={() => openUrl(info.keyUrl!)}>
+                  {t("set.ai.key.get")} <ExternalLink size={11} />
+                </button>
+              ) : null}
+            </div>
+          </Row>
+        )}
+      </Group>
+      <Group title={t("set.ai.model")} footer={claude ? t("set.ai.fallback") : undefined}>
+        <Row label={t("set.ai.model")} hint={claude ? t("set.ai.model.hint") : t("set.ai.model.hintOther")}>
+          {claude ? (
+            <Select
+              value={model}
+              width={220}
+              options={[...(CLAUDE_MODELS.some((m) => m.id === model) ? [] : [{ value: model, label: model }]), ...CLAUDE_MODELS.map((m) => ({ value: m.id, label: m.label }))]}
+              onChange={setModel}
+            />
+          ) : (
+            <div className="row">
+              {modelOptions.length ? (
+                <Select value={model} width={220} options={[...(model ? [] : [{ value: "", label: t("set.ai.model.pick") }]), ...modelOptions.map((m) => ({ value: m, label: m }))]} onChange={setModel} />
+              ) : (
+                <input className="input" style={{ width: 220 }} spellCheck={false} placeholder={info.placeholder} value={model} onChange={(e) => setModel(e.target.value)} />
+              )}
+              <button className="btn small ghost" title={t("common.refresh")} disabled={loading} onClick={() => void loadModels(false)}>
+                <RefreshCw size={12} className={loading ? "spin" : undefined} />
+              </button>
+            </div>
+          )}
+        </Row>
+        {claude && (
+          <Row label={t("set.ai.effort")} hint={t("set.ai.effort.hint")}>
+            <Select value={s.aiEffort} width={160} options={EFFORTS.map((e) => ({ value: e, label: t(`set.ai.effort.${e}`) }))} onChange={(v) => update({ aiEffort: v })} />
+          </Row>
+        )}
+      </Group>
+      <Group title={t("set.ai.rules")}>
+        <Row label="AGENTS.md" hint={project ? t("set.ai.rules.hint") : t("set.ai.rules.noProject")}>
+          {project && (
+            <button className="btn small" onClick={() => void openRules()}>
+              {t(rules ? "set.ai.rules.open" : "set.ai.rules.create")}
+            </button>
+          )}
+        </Row>
+      </Group>
+    </>
+  );
+}
+
 const CATEGORIES: { id: SettingsTab; label: TKey; desc: TKey; icon: ReactNode; keywords: TKey }[] = [
   { id: "general", label: "set.cat.general", desc: "set.cat.general.desc", icon: <Settings2 size={15} />, keywords: "set.cat.general.keys" },
   { id: "appearance", label: "set.cat.appearance", desc: "set.cat.appearance.desc", icon: <Palette size={15} />, keywords: "set.cat.appearance.keys" },
@@ -724,6 +981,7 @@ const CATEGORIES: { id: SettingsTab; label: TKey; desc: TKey; icon: ReactNode; k
   { id: "terminal", label: "set.cat.terminal", desc: "set.cat.terminal.desc", icon: <SquareTerminal size={15} />, keywords: "set.cat.terminal.keys" },
   { id: "build", label: "set.cat.build", desc: "set.cat.build.desc", icon: <Hammer size={15} />, keywords: "set.cat.build.keys" },
   { id: "devices", label: "set.cat.devices", desc: "set.cat.devices.desc", icon: <Smartphone size={15} />, keywords: "set.cat.devices.keys" },
+  { id: "ai", label: "set.cat.ai", desc: "set.cat.ai.desc", icon: <Sparkles size={15} />, keywords: "set.cat.ai.keys" },
   { id: "tools", label: "set.cat.tools", desc: "set.cat.tools.desc", icon: <Wrench size={15} />, keywords: "set.cat.tools.keys" },
   { id: "shortcuts", label: "set.cat.shortcuts", desc: "set.cat.shortcuts.desc", icon: <Keyboard size={15} />, keywords: "set.cat.shortcuts.keys" },
   { id: "about", label: "set.cat.about", desc: "set.cat.about.desc", icon: <Info size={15} />, keywords: "set.cat.about.keys" },
@@ -762,6 +1020,8 @@ export function SettingsSheet() {
         return <BuildPrefs s={s} />;
       case "devices":
         return <DevicesPrefs s={s} />;
+      case "ai":
+        return <AiPrefs s={s} />;
       case "tools":
         return <Tools />;
       case "shortcuts":

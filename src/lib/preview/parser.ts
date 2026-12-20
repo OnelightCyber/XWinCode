@@ -1,3 +1,4 @@
+import { applyDirectives, type Platform } from "./directives";
 import { lex, SyntaxError, type StrChunk, type Token } from "./lexer";
 
 export interface Arg {
@@ -1295,11 +1296,11 @@ export interface ParseResult {
   errors: { message: string; pos: number }[];
 }
 
-export function parseSwift(src: string, file?: string): ParseResult {
+export function parseSwift(src: string, file?: string, platform: Platform = "iOS"): ParseResult {
   const errors: SyntaxError[] = [];
   let tokens: Token[];
   try {
-    tokens = lex(src);
+    tokens = applyDirectives(lex(src), platform);
   } catch (e) {
     if (e instanceof SyntaxError) {
       return { ast: emptyAST(), errors: [{ message: e.message, pos: e.pos }] };

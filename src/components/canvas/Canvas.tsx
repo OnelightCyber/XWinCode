@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ALargeSmall, BatteryFull, Camera, ChevronsUpDown, Circle, LayoutGrid, Maximize, Moon, MousePointer2, RotateCcw, RotateCwSquare, Signal, Smartphone, Sun, Square, SunMoon, Wifi, X, Zap } from "lucide-react";
-import { t, tn } from "../../i18n";
+import { ALargeSmall, BatteryFull, Camera, ChevronsUpDown, Circle, FoldHorizontal, Languages, LayoutGrid, ListTree, Maximize, MonitorSmartphone, Moon, MousePointer2, RefreshCw, RotateCcw, RotateCwSquare, Signal, Smartphone, Sun, Square, SunMoon, UnfoldHorizontal, Wifi, X, Zap } from "lucide-react";
+import { locale, t, tn } from "../../i18n";
 import { takeScreenshot } from "../../lib/capture";
 import { api, errorMessage, on } from "../../lib/ipc";
 import { revealInExplorer } from "../../lib/links";
@@ -9,22 +9,27 @@ import { monaco } from "../../lib/monaco";
 import { cssColor, setAccent } from "../../lib/preview/colors";
 import { setAssetColors } from "../../lib/preview/swiftui";
 import {
+  coverOf,
   DEFAULT_DEVICE,
   deviceById,
   deviceForMachine,
   DEVICES,
+  type DeviceSpec,
   estimatePerf,
   FAMILIES,
   frameOf,
+  isWatch,
   modelName,
+  type Screen,
   screenOf,
   sizeClasses,
   TYPE_SIZES,
   typeScale,
-  type DeviceSpec,
-  type Screen,
 } from "../../lib/preview/devices";
-import { Runtime, type RenderResult } from "../../lib/preview/runtime";
+import { Runtime, type RenderResult, type StateEntry } from "../../lib/preview/runtime";
+import { localizeTree, parseStringsFile, parseXcstrings, translator, type StringTables } from "../../lib/preview/strings";
+import { describe, type V } from "../../lib/preview/values";
+import { CanvasDock, type DockTab } from "./CanvasDock";
 import { mapModViews, modViews, type AnimCurve, type Issue, type PreviewEvent, type SrcRange, type ViewNode } from "../../lib/preview/types";
 import { basename } from "../../lib/paths";
 import { useStore } from "../../lib/store";
@@ -375,6 +380,20 @@ function screenBackground(tree: ViewNode | null): string {
   return "systemBackground";
 }
 
+function sameEntries(a: StateEntry[], b: StateEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((x, i) => x.key === b[i].key && x.cases?.length === b[i].cases?.length && describe(x.value) === describe(b[i].value));
+}
+
+function languageName(code: string): string {
+  try {
+    const name = new Intl.DisplayNames([locale()], { type: "language" }).of(code);
+    return name ? name.charAt(0).toLocaleUpperCase(locale()) + name.slice(1) : code;
+  } catch {
+    return code;
+  }
+}
+
 function rootScheme(tree: ViewNode | null): "light" | "dark" | null {
   const m = tree?.mods?.find((x) => x.m === "scheme");
   return m && m.m === "scheme" ? m.value : null;
@@ -390,12 +409,25 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   const [zoomPref, setZoomPref] = usePersisted<"fit" | "50" | "75" | "100">("xwc.canvas.zoom", "fit");
   const [selectMode, setSelectMode] = usePersisted("xwc.canvas.select", false);
   const [landscape, setLandscape] = usePersisted("xwc.canvas.landscape", false);
+  const [folded, setFolded] = usePersisted("xwc.canvas.folded", false);
   const [typeSize, setTypeSize] = usePersisted("xwc.canvas.type", "large");
   const typeMenu = useMenu();
   const [variantMode, setVariantMode] = usePersisted<VariantMode>("xwc.canvas.variants", "off");
   const [variantResults, setVariantResults] = useState<VariantResult[]>([]);
   const variantMenu = useMenu();
   const [picked, setPicked] = useState<string | null>(null);
+  const [dockOpen, setDockOpen] = usePersisted("xwc.canvas.dock", false);
+  const [dockTab, setDockTab] = usePersisted<DockTab>("xwc.canvas.dockTab", "tree");
+  const [stateList, setStateList] = useState<StateEntry[]>([]);
+  const [lang, setLang] = usePersisted("xwc.canvas.lang", "");
+  const [strings, setStrings] = useState<{ source: string; tables: StringTables }>({ source: "en", tables: {} });
+  const langMenu = useMenu();
+  const activeLang = lang && strings.tables[lang] ? lang : "";
+  const tr = useMemo(() => (activeLang ? translator(strings.tables[activeLang]) : null), [activeLang, strings]);
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const langRef = useRef(activeLang);
+  langRef.current = activeLang;
   const [target, setTarget] = useState<string | null>(null);
   const [result, setResult] = useState<RenderResult | null>(null);
   const [ready, setReady] = useState(false);
@@ -430,7 +462,9 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   const { rt, disk } = runtimeFor(project.root);
   const appDark = document.documentElement.dataset.theme !== "light";
   const dark = schemePref === "auto" ? (appScheme ? appScheme === "dark" : appDark) : schemePref === "dark";
-  const device = deviceById(deviceId);
+  const baseDevice = deviceById(deviceId);
+  const cover = coverOf(baseDevice);
+  const device = cover && folded ? cover : baseDevice;
 
   useEffect(() => {
     let cancelled = false;
@@ -489,6 +523,23 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         }),
       );
       fonts.current = loaded;
+      const skip = (f: string) => /[\\/](\.build|xtool|\.git)[\\/]/.test(f);
+      const loc: { source: string; tables: StringTables } = { source: "en", tables: {} };
+      for (const rel of files.filter((f) => /\.xcstrings$/i.test(f) && !skip(f)).slice(0, 8)) {
+        const text = await api.readTextFile(full(rel)).catch(() => null);
+        if (!text) continue;
+        const parsed = parseXcstrings(text);
+        loc.source = parsed.source;
+        for (const [code, table] of Object.entries(parsed.tables)) Object.assign((loc.tables[code] ??= {}), table);
+      }
+      for (const rel of files.filter((f) => /[^\\/]+\.lproj[\\/][^\\/]+\.strings$/i.test(f) && !skip(f)).slice(0, 60)) {
+        const code = /([^\\/]+)\.lproj[\\/]/i.exec(rel)?.[1];
+        if (!code || code === "Base") continue;
+        const text = await api.readTextFile(full(rel)).catch(() => null);
+        if (text) Object.assign((loc.tables[code] ??= {}), parseStringsFile(text));
+      }
+      delete loc.tables[loc.source];
+      if (!cancelled) setStrings(loc);
       const images = files
         .filter((f) => /\.imageset[\\/][^\\/]+\.(png|jpe?g|svg)$/i.test(f))
         .sort((a, b) => rank(a) - rank(b))
@@ -537,6 +588,8 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     return list;
   }, [path, disk]);
 
+  const sourcesRef = useRef(sources);
+  sourcesRef.current = sources;
   const primary = useRef({ dark, device, landscape, typeSize });
   primary.current = { dark, device, landscape, typeSize };
 
@@ -548,13 +601,23 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         rt.size = { width: sc.width - sc.left - sc.right, height: sc.height - sc.top - sc.bottom };
         rt.sizeClass = sizeClasses(d, wide);
         rt.typeSize = size;
-        return rt.render(pathRef.current, k);
+        const platform = isWatch(d) ? "watchOS" : "iOS";
+        if (rt.platform !== platform) {
+          rt.platform = platform;
+          rt.setFiles(sourcesRef.current());
+        }
+        rt.locale = langRef.current || undefined;
+        const out = rt.render(pathRef.current, k);
+        const translate = trRef.current;
+        return translate && out.tree ? { ...out, tree: localizeTree(out.tree, translate) } : out;
       };
       const prevVariants = variantTrees.current;
       const extra = variantSpecs.current.map((v, i) => ({ ...v, tree: share(prevVariants[i] ?? null, run(v.device, v.dark, v.target, v.landscape, v.typeSize).tree) }));
       variantTrees.current = extra.map((v) => v.tree);
       const p = primary.current;
       const fresh = run(p.device, p.dark, key, p.landscape, p.typeSize);
+      const entries = rt.stateEntries();
+      setStateList((old) => (sameEntries(old, entries) ? old : entries));
       const r = { ...fresh, tree: share(lastGood.current, fresh.tree) };
       if (r.tree) lastGood.current = r.tree;
       prevIds.current = treeIds(r.tree);
@@ -621,7 +684,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
 
   useEffect(() => {
     scheduleRender(0);
-  }, [ready, path, target, dark, device, landscape, typeSize, tabCount, rt, sources, variantMode, renderAll, scheduleRender]);
+  }, [ready, path, target, dark, device, landscape, typeSize, tabCount, rt, sources, variantMode, renderAll, scheduleRender, tr]);
 
   const fsTick = useStore((s) => s.fsTick);
   useEffect(() => {
@@ -681,6 +744,13 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   const dispatch = useCallback(
     (ev: PreviewEvent) => {
       if (rt.dispatch(ev)) rerenderNow(rt.takeAnimation());
+    },
+    [rt, rerenderNow],
+  );
+
+  const setStateValue = useCallback(
+    (key: string, value: V) => {
+      if (rt.setStateValue(key, value)) rerenderNow();
     },
     [rt, rerenderNow],
   );
@@ -747,7 +817,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     },
     [nodeIndex, path, rt],
   );
-  const effectiveDark = rootScheme(tree) ? rootScheme(tree) === "dark" : dark;
+  const effectiveDark = isWatch(device) || (rootScheme(tree) ? rootScheme(tree) === "dark" : dark);
 
   liveCtx.current.live = live;
   liveCtx.current.assets = assets;
@@ -889,6 +959,119 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
 
   const [liveUdid, setLiveUdid] = usePersisted<string | null>("xwc.canvas.liveDevice", null);
   const iphone = devices.find((d) => d.udid === liveUdid) ?? devices.find((d) => d.deviceClass !== "iPad") ?? devices[0];
+  const [mirror, setMirror] = useState<"off" | "starting" | "on" | "error">("off");
+  const [mirrorFrame, setMirrorFrame] = useState<string | null>(null);
+  const [mirrorError, setMirrorError] = useState<string | null>(null);
+  const [mirrorWide, setMirrorWide] = useState(false);
+  const [autoRun, setAutoRun] = usePersisted("xwc.canvas.autoRun", true);
+  const mirrorId = useRef(0);
+  const mirrorWanted = useRef(false);
+  const runQueued = useRef(false);
+
+  useEffect(() => {
+    const subs = [
+      on<{ id: number; data: string }>("mirror://frame", (f) => {
+        if (!mirrorWanted.current || (mirrorId.current && f.id !== mirrorId.current)) return;
+        mirrorId.current = f.id;
+        setMirrorFrame(`data:image/png;base64,${f.data}`);
+        setMirror("on");
+      }),
+      on<{ id: number; error: string | null }>("mirror://end", (e) => {
+        if (e.id !== mirrorId.current) return;
+        mirrorId.current = 0;
+        mirrorWanted.current = false;
+        setMirrorFrame(null);
+        setMirror(e.error ? "error" : "off");
+        setMirrorError(e.error);
+      }),
+    ];
+    return () => {
+      for (const s of subs) void s.then((u) => u());
+      mirrorWanted.current = false;
+      if (mirrorId.current) void api.mirrorStop(mirrorId.current).catch(() => undefined);
+      mirrorId.current = 0;
+    };
+  }, []);
+
+  const stopMirror = useCallback(() => {
+    const id = mirrorId.current;
+    mirrorWanted.current = false;
+    mirrorId.current = 0;
+    setMirror("off");
+    setMirrorFrame(null);
+    if (id) void api.mirrorStop(id).catch(() => undefined);
+  }, []);
+
+  const toggleMirror = async () => {
+    if (mirrorWanted.current) {
+      stopMirror();
+      return;
+    }
+    if (!iphone) {
+      setMirror("error");
+      setMirrorError(t("canvas.noIphone"));
+      return;
+    }
+    mirrorWanted.current = true;
+    setMirror("starting");
+    setMirrorError(null);
+    try {
+      const id = await api.mirrorStart(iphone.udid, iphone.osVersion ?? null);
+      if (!mirrorWanted.current) {
+        void api.mirrorStop(id).catch(() => undefined);
+        return;
+      }
+      mirrorId.current = id;
+    } catch (e) {
+      if (!mirrorWanted.current) return;
+      mirrorWanted.current = false;
+      setMirror("error");
+      setMirrorError(errorMessage(e));
+    }
+  };
+
+  const runOnIphone = useCallback(async () => {
+    const s = useStore.getState();
+    if (!iphone) return;
+    if (s.task?.status === "running") {
+      if (s.task.action !== "run") {
+        runQueued.current = true;
+        return;
+      }
+      await s.stop();
+      for (let i = 0; i < 50 && useStore.getState().task?.status === "running"; i++) await new Promise((r) => window.setTimeout(r, 100));
+      if (useStore.getState().task?.status === "running") {
+        runQueued.current = true;
+        return;
+      }
+    }
+    const d = useStore.getState().destination;
+    if (d.kind !== "device" || d.udid !== iphone.udid) useStore.getState().setDestination({ kind: "device", udid: iphone.udid, name: iphone.name });
+    await useStore.getState().build("run");
+  }, [iphone]);
+
+  useEffect(() => {
+    if (task?.status === "running" || !runQueued.current) return;
+    runQueued.current = false;
+    if (mirrorWanted.current) void runOnIphone();
+  }, [task?.status, runOnIphone]);
+
+  useEffect(() => {
+    if (mirror === "off" || mirror === "error" || !autoRun) return;
+    let timer = 0;
+    const root = project.root.toLowerCase();
+    const saved = (e: Event) => {
+      const file = String((e as CustomEvent<string>).detail ?? "");
+      if (!/\.swift$/i.test(file) || !file.toLowerCase().startsWith(root)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void runOnIphone(), 700);
+    };
+    window.addEventListener("xwc:saved", saved);
+    return () => {
+      window.removeEventListener("xwc:saved", saved);
+      window.clearTimeout(timer);
+    };
+  }, [mirror, autoRun, project.root, runOnIphone]);
   const owned = devices
     .map((d) => (d.productType ? deviceForMachine(d.productType, 0, 0) : undefined))
     .filter((d, i, all): d is DeviceSpec => !!d && all.findIndex((x) => x?.id === d.id) === i);
@@ -986,6 +1169,11 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   };
 
   const targets = useMemo(() => (ready ? rt.targets(path) : []), [ready, rt, path, result]);
+  const mirroring = mirror === "on" || mirror === "starting";
+  const mirrorDevice = (iphone?.productType ? deviceForMachine(iphone.productType, 0, 0) : undefined) ?? baseDevice;
+  const mirrorScreen = screenOf(mirrorDevice, mirrorWide);
+  const mirrorBox = frameOf(mirrorDevice, mirrorScreen);
+  const mirrorZoom = zoomPref === "fit" ? (stageSize.width && stageSize.height ? Math.min((stageSize.width - 24) / mirrorBox.width, (stageSize.height - 24) / mirrorBox.height, 1) : 0.5) : Number(zoomPref) / 100;
   const screen = screenOf(device, landscape);
   const frame = frameOf(device, screen);
   const fit = stageSize.width && stageSize.height ? Math.min((stageSize.width - 24) / frame.width, (stageSize.height - 24) / frame.height, 1) : 0.5;
@@ -1013,6 +1201,20 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         item("previews", t("canvas.variants.previews"), targets.length < 2),
         item("type", t("canvas.variants.type")),
         item("orientation", t("canvas.variants.orientation")),
+      ],
+    });
+  };
+  const languages = Object.keys(strings.tables).sort((a, b) => languageName(a).localeCompare(languageName(b)));
+  const openLang = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    langMenu.toggle({
+      x: r.left,
+      y: r.bottom + 4,
+      entries: [
+        { type: "title", label: t("canvas.language") },
+        { type: "item", label: t("canvas.languageSource", { name: languageName(strings.source) }), checked: !activeLang, onSelect: () => setLang("") },
+        { type: "separator" },
+        ...languages.map((code): MenuEntry => ({ type: "item", label: `${languageName(code)} · ${code}`, checked: activeLang === code, onSelect: () => setLang(code) })),
       ],
     });
   };
@@ -1081,18 +1283,19 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       textFieldStyle: "automatic",
       disabled: false,
       inList: false,
+      watch: isWatch(device),
       assets,
       dispatch,
       entering,
       measure,
     }),
-    [effectiveDark, accent, assets, dispatch, entering, measure],
+    [effectiveDark, accent, assets, dispatch, entering, measure, device],
   );
   const variantEnvs = useMemo(
     () =>
       variantResults.map((v) => {
-        const isDark = rootScheme(v.tree) ? rootScheme(v.tree) === "dark" : v.dark;
-        return { ...env, dark: isDark, tint: cssColor({ name: "blue" }, isDark) ?? "#0A84FF" };
+        const isDark = isWatch(v.device) || (rootScheme(v.tree) ? rootScheme(v.tree) === "dark" : v.dark);
+        return { ...env, dark: isDark, watch: isWatch(v.device), tint: cssColor({ name: "blue" }, isDark) ?? "#0A84FF" };
       }),
     [env, variantResults],
   );
@@ -1103,6 +1306,15 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       <div className="canvas-bar">
         <span className="canvas-title">{t("canvas.title")}</span>
         <span className="grow" />
+        <button className={`icon-btn${dockOpen ? " on" : ""}`} title={t("canvas.dock.toggle")} onClick={() => setDockOpen(!dockOpen)}>
+          <ListTree size={14} />
+        </button>
+        {languages.length > 0 && (
+          <button className={`icon-btn${activeLang ? " on" : ""}`} title={activeLang ? `${t("canvas.language")} · ${languageName(activeLang)}` : t("canvas.language")} onClick={openLang}>
+            <Languages size={14} />
+          </button>
+        )}
+        {langMenu.node}
         <button className={`icon-btn${selectMode ? " on" : ""}`} title={t(selectMode ? "canvas.selectOn" : "canvas.selectOff")} onClick={() => (setSelectMode(!selectMode), setPicked(null))}>
           <MousePointer2 size={14} />
         </button>
@@ -1110,14 +1322,19 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
           <LayoutGrid size={14} />
         </button>
         {variantMenu.node}
-        <button className={`icon-btn${landscape ? " on" : ""}`} title={t("canvas.rotate")} onClick={() => setLandscape(!landscape)}>
+        <button className={`icon-btn${landscape && !isWatch(device) ? " on" : ""}`} title={isWatch(device) ? t("canvas.watchRotate") : t("canvas.rotate")} disabled={isWatch(device)} onClick={() => setLandscape(!landscape)}>
           <RotateCwSquare size={14} />
         </button>
         <button className={`icon-btn${typeSize !== "large" ? " on" : ""}`} title={t("canvas.textSize")} onClick={openType}>
           <ALargeSmall size={15} />
         </button>
         {typeMenu.node}
-        <DevicePicker device={device} owned={owned} onChange={setDeviceId} />
+        {cover && (
+          <button className={`icon-btn${folded ? " on" : ""}`} title={t(folded ? "canvas.unfold" : "canvas.fold")} onClick={() => setFolded(!folded)}>
+            {folded ? <UnfoldHorizontal size={14} /> : <FoldHorizontal size={14} />}
+          </button>
+        )}
+        <DevicePicker device={baseDevice} owned={owned} onChange={setDeviceId} />
         <button
           className="icon-btn"
           title={t(schemePref === "auto" ? "canvas.schemeAuto" : schemePref === "dark" ? "canvas.schemeDark" : "canvas.schemeLight")}
@@ -1160,6 +1377,28 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
               setLiveUdid(v);
             }}
           />
+        )}
+        {project.kind === "iosApp" && (
+          <button className={`chip live-chip ${mirror === "on" ? "live" : mirror === "starting" ? "connecting" : "off"}`} onClick={() => void toggleMirror()} title={t("canvas.mirrorHint")}>
+            <MonitorSmartphone size={12} />
+            {mirror === "on" ? t("canvas.mirrorOn") : mirror === "starting" ? t("canvas.mirrorStarting") : t("canvas.mirrorOff")}
+          </button>
+        )}
+        {mirroring && (
+          <>
+            <button className="btn small" disabled={!iphone} onClick={() => void runOnIphone()} title={t("canvas.mirrorRunHint")}>
+              {t("canvas.mirrorRun")}
+            </button>
+            <button className={`chip live-chip${autoRun ? " live" : ""}`} onClick={() => setAutoRun(!autoRun)} title={t("canvas.autoRunHint")}>
+              <RefreshCw size={11} />
+              {t("canvas.autoRun")}
+            </button>
+          </>
+        )}
+        {mirror === "error" && mirrorError && (
+          <span className="canvas-live-error" title={mirrorError}>
+            {mirrorError}
+          </span>
         )}
         <button className={`chip live-chip ${live}`} onClick={() => void connect()} title={t("canvas.liveHint")}>
           <Smartphone size={12} />
@@ -1220,6 +1459,21 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
           <div className="canvas-empty">{t("canvas.restricted")}</div>
         ) : !ready ? (
           <div className="canvas-empty">{t("canvas.loading")}</div>
+        ) : mirroring ? (
+          <div className="canvas-zoom" style={{ width: mirrorBox.width * mirrorZoom, height: mirrorBox.height * mirrorZoom }}>
+            <div style={{ transform: `scale(${mirrorZoom})`, transformOrigin: "0 0", width: mirrorBox.width, height: mirrorBox.height, position: "relative" }}>
+              <DeviceFrame device={mirrorDevice} screen={mirrorScreen} typeSize="large" dark background="black" bare>
+                {mirrorFrame ? (
+                  <img className="mirror-img" src={mirrorFrame} alt={t("canvas.mirrorOn")} draggable={false} onLoad={(e) => setMirrorWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight)} />
+                ) : (
+                  <div className="mirror-wait">
+                    <span className="spinner" />
+                    {t("canvas.mirrorStarting")}
+                  </div>
+                )}
+              </DeviceFrame>
+            </div>
+          </div>
         ) : !tree ? (
           <div className="canvas-empty">{targets.length ? (error ? `${t("canvas.error")} ${error.message}` : t("canvas.nothing")) : t("canvas.noViews")}</div>
         ) : showVariants ? (
@@ -1252,19 +1506,22 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         )}
         </PreviewBoundary>
       </div>
+      {dockOpen && trusted && ready && (
+        <CanvasDock tab={dockTab} onTab={setDockTab} onClose={() => setDockOpen(false)} tree={tree} picked={picked} onPick={pickNode} stage={stage.current} entries={stateList} onSet={setStateValue} />
+      )}
       <div className="canvas-foot">
         {error && (
           <span className="canvas-err" title={error.message}>
             {error.line > 0 ? t("canvas.syntax", { line: error.line, message: error.message }) : `${t("canvas.error")} ${error.message}`}
           </span>
         )}
-        {failures.length + gaps.length > 0 && (
+        {!mirroring && failures.length + gaps.length > 0 && (
           <button className={`canvas-issues${failures.length ? " bad" : ""}`} onClick={openIssues}>
             {tn("canvas.issues", failures.length + gaps.length)}
           </button>
         )}
         {issueMenu.node}
-        {perf && (
+        {perf && !mirroring && (
           <span className={`canvas-perf ${perf.level}`} title={t("canvas.perfHint")}>
             {device.chip} · {device.ram} GB · {device.hz} Hz · {t(`canvas.perf.${perf.level}`)} · {t("canvas.frameTime", { ms: perf.frameMs.toFixed(1), budget: perf.budgetMs })}
           </span>
@@ -1294,7 +1551,20 @@ function specsFor(mode: VariantMode, key: string | null, targets: { key: string;
     ];
   }
   if (mode === "devices") {
-    const ids = device.family === "iPad" ? ["ipadmini", device.id, device.id === "ipadpro13" ? "ipadair11" : "ipadpro13"] : ["iphonese", device.id, device.id === "iphone17promax" ? "iphone13mini" : "iphone17promax"];
+    const inner = DEVICES.find((d) => d.fold === device.id) ?? (device.fold ? device : null);
+    const outer = inner && coverOf(inner);
+    if (inner && outer) {
+      return [
+        { ...base, key: outer.id, label: t("canvas.folded"), device: outer },
+        { ...base, key: inner.id, label: t("canvas.unfolded"), device: inner },
+      ];
+    }
+    const ids =
+      device.family === "iPad"
+        ? ["ipadmini", device.id, device.id === "ipadpro13" ? "ipadair11" : "ipadpro13"]
+        : isWatch(device)
+          ? ["watchse3_40", device.id, device.id === "watchultra3" ? "watchs11_42" : "watchultra3"]
+          : ["iphonese", device.id, device.id === "iphone17promax" ? "iphone13mini" : "iphone17promax"];
     const unique = [...new Set(ids)].map((id) => deviceById(id));
     unique.sort((a, b) => a.height - b.height);
     return unique.map((d) => ({ ...base, key: d.id, label: d.name, device: d }));
@@ -1424,7 +1694,7 @@ function DevicePicker({ device, owned, onChange }: { device: DeviceSpec; owned: 
   const item = (d: DeviceSpec): Extract<MenuEntry, { type: "item" }> => ({
     type: "item",
     label: d.name,
-    detail: `${d.inches}″ · ${d.hz} Hz`,
+    detail: d.mm ? `${d.mm} mm · ${d.width} × ${d.height} pt` : `${d.inches}″ · ${d.hz} Hz`,
     checked: d.id === device.id,
     onSelect: () => onChange(d.id),
   });
@@ -1435,7 +1705,7 @@ function DevicePicker({ device, owned, onChange }: { device: DeviceSpec; owned: 
     for (const family of FAMILIES) {
       const models = DEVICES.filter((d) => d.family === family);
       if (models.length === 1) entries.push(item(models[0]));
-      else if (models.length > 1) entries.push({ type: "submenu", label: family === "iPad" ? "iPad" : `iPhone ${family}`, checked: device.family === family, entries: models.map(item) });
+      else if (models.length > 1) entries.push({ type: "submenu", label: family === "iPad" ? "iPad" : family === "Watch" ? t("canvas.watch") : `iPhone ${family}`, checked: device.family === family, entries: models.map(item) });
     }
     menu.toggle({ x: r.left, y: r.bottom + 4, minWidth: Math.max(r.width, 170), entries });
   };
@@ -1450,15 +1720,15 @@ function DevicePicker({ device, owned, onChange }: { device: DeviceSpec; owned: 
   );
 }
 
-function DeviceFrame({ device, screen, typeSize, dark, background, motion, children }: { device: DeviceSpec; screen: Screen; typeSize: string; dark: boolean; background: string; motion?: AnimCurve | null; children: React.ReactNode }) {
+function DeviceFrame({ device, screen, typeSize, dark, background, motion, bare, children }: { device: DeviceSpec; screen: Screen; typeSize: string; dark: boolean; background: string; motion?: AnimCurve | null; bare?: boolean; children: React.ReactNode }) {
   const anim = motion ? curveCss(motion) : null;
   const fg = dark ? "#fff" : "#000";
-  const home = device.cutout === "none" && !screen.ipad;
+  const home = device.cutout === "none" && !screen.ipad && !screen.watch;
   const statusPad = screen.ipad ? "0 22px" : home ? "0 8px" : "0 30px";
   const lift = home || screen.ipad ? 0 : device.cutout === "island" ? 6 : 2;
-  const classes = ["device-frame", home ? "home-button" : "", screen.ipad ? "ipad" : "", screen.landscape ? "landscape" : ""].filter(Boolean).join(" ");
+  const classes = ["device-frame", home ? "home-button" : "", screen.ipad ? "ipad" : "", screen.watch ? "watch" : "", screen.landscape ? "landscape" : "", device.crease ? "crease" : ""].filter(Boolean).join(" ");
   return (
-    <div className={classes} style={{ borderRadius: home ? 54 : device.radius + (screen.ipad ? 18 : 12) }}>
+    <div className={classes} style={{ borderRadius: screen.watch ? device.radius + 14 : home ? 54 : device.radius + (screen.ipad ? 18 : 12) }}>
       <div
         className={`pv-screen${anim ? " pv-animating" : ""}`}
         style={
@@ -1475,12 +1745,18 @@ function DeviceFrame({ device, screen, typeSize, dark, background, motion, child
             "--pv-safe-bottom": `${screen.bottom}px`,
             "--pv-safe-left": `${screen.left}px`,
             "--pv-safe-right": `${screen.right}px`,
-            "--pv-type": typeScale(typeSize),
+            "--pv-type": typeScale(typeSize) * (screen.watch ? (device.mm ?? 45) <= 41 ? 0.88 : (device.mm ?? 45) <= 44 ? 0.94 : 1 : 1),
             colorScheme: dark ? "dark" : "light",
           } as React.CSSProperties
         }
       >
-        {screen.top > 0 && (
+        {bare && children}
+        {!bare && screen.watch && (
+          <div className="pv-status watch" style={{ height: screen.top, color: fg }}>
+            <span className="pv-watch-time">10:09</span>
+          </div>
+        )}
+        {!bare && screen.top > 0 && !screen.watch && (
           <div className={`pv-status${screen.ipad ? " ipad" : ""}`} style={{ height: screen.top, color: fg, padding: statusPad }}>
             <span className="pv-time" style={{ paddingTop: lift }}>
               9:41{screen.ipad && <span className="pv-date">Mon Jun 9</span>}
@@ -1494,10 +1770,13 @@ function DeviceFrame({ device, screen, typeSize, dark, background, motion, child
         )}
         {device.cutout === "island" && <div className="pv-island" />}
         {device.cutout === "notch" && <div className="pv-notch" />}
-        <div className="pv-safe" style={{ padding: `${screen.top}px ${screen.right}px ${screen.bottom}px ${screen.left}px` }}>
-          {children}
-        </div>
-        {(screen.bottom > 0 || screen.ipad) && <div className="pv-home" style={{ background: fg, width: screen.ipad ? 200 : screen.landscape ? 220 : 140, marginLeft: screen.ipad ? -100 : screen.landscape ? -110 : -70 }} />}
+        {device.cutout === "hole" && <div className="pv-hole" />}
+        {!bare && (
+          <div className="pv-safe" style={{ padding: `${screen.top}px ${screen.right}px ${screen.bottom}px ${screen.left}px` }}>
+            {children}
+          </div>
+        )}
+        {!bare && (screen.bottom > 0 || screen.ipad) && !screen.watch && <div className="pv-home" style={{ background: fg, width: screen.ipad ? 200 : screen.landscape ? 220 : 140, marginLeft: screen.ipad ? -100 : screen.landscape ? -110 : -70 }} />}
       </div>
     </div>
   );

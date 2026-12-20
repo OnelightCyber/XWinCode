@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in XWinCode does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Security problems go to **Security › Report a vulnerability**, not here.
+  - type: input
+    id: version
+    attributes:
+      label: XWinCode version
+      description: Settings › About, or the Welcome window.
+      placeholder: "2.2.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Canvas / SwiftUI preview
+        - Live on iPhone
+        - Editor
+        - Build, run or debug
+        - iPhone devices, install or console
+        - Source control (Git)
+        - Setup (WSL, xtool, iOS SDK)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new iOS App project
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Swift code (for preview problems)
+      description: The smallest view that shows the problem.
+      render: swift
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output or error message
+      render: text
+  - type: input
+    id: device
+    attributes:
+      label: iPhone model and iOS version (if relevant)
+      placeholder: "iPhone 16, iOS 26.1"

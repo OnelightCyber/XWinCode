@@ -1051,6 +1051,39 @@ struct T48_System: View {
     }
 }
 
+struct T49_Directives: View {
+    #if os(iOS)
+    let member = "member-ios"
+    #else
+    let member = "member-other"
+    #endif
+
+    var body: some View {
+        VStack {
+            #if os(iOS)
+            Text("on-ios")
+            #elseif os(watchOS)
+            Text("on-watch")
+            #else
+            Text("on-other")
+            #endif
+            #if DEBUG
+            Text("debug-build")
+            #endif
+            #if canImport(UIKit) && !targetEnvironment(simulator)
+            Text("uikit-device")
+            #endif
+            #if false
+            Text("never")
+            #if os(iOS)
+            Text("nested-never")
+            #endif
+            #endif
+            Text(member)
+        }
+    }
+}
+
 #Preview {
     T08_GenericContainers()
         .environment(Counter())
