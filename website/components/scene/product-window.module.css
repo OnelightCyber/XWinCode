@@ -1,0 +1,94 @@
+.window {
+  position: relative;
+  aspect-ratio: 1440 / 843;
+  overflow: hidden;
+  border-radius: clamp(10px, 1.1cqw, 18px);
+  background: #0b0b0d;
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 0.22),
+    0 30px 90px rgb(8 28 60 / 0.34);
+  transform: translateZ(0);
+}
+
+.world {
+  --cx: -50%;
+  --cy: -50%;
+  --zoom: 1;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  aspect-ratio: 1440 / 843;
+  transform: scale(var(--zoom)) translate(var(--cx), var(--cy));
+  transform-origin: 0 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 520ms var(--ease-out);
+}
+
+.layer:first-child,
+.layer[data-on] {
+  opacity: 1;
+}
+
+.layer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pointer {
+  --px: 71%;
+  --py: 56%;
+  --shown: 0;
+  --press: 0;
+  position: absolute;
+  top: var(--py);
+  left: var(--px);
+  width: 2.1%;
+  opacity: var(--shown);
+  pointer-events: none;
+}
+
+.pointer svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  fill: #fff;
+  stroke: #0b0b0d;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 5px rgb(0 0 0 / 0.4));
+  transform: translate(-20%, -12%) scale(calc(1 - var(--press) * 0.16));
+}
+
+.pointer i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 190%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.4);
+  opacity: var(--press);
+  transform: translate(-50%, -50%) scale(calc(0.4 + var(--press) * 0.6));
+}
+
+@media (max-width: 720px) {
+  .window {
+    aspect-ratio: 1 / 1.5348;
+    border-radius: 18px;
+  }
+
+  .world {
+    width: 262.2%;
+  }
+
+  .pointer {
+    width: 2.6%;
+  }
+}

@@ -34,7 +34,7 @@ import { parseMark, type MarkKind } from "../lib/marks";
 import { confirmAsk } from "../lib/dialogs";
 import { api, errorMessage, isTauri } from "../lib/ipc";
 import { getDoc } from "../lib/models";
-import { basename, dirname, extname, join, relative, samePath } from "../lib/paths";
+import { basename, dirname, extname, isCatalogPath, join, relative, samePath } from "../lib/paths";
 import { useStore } from "../lib/store";
 import type { Diagnostic, Entry, GitFileStatus, SearchHit, SearchOptions } from "../lib/types";
 import { AppGlyph } from "./AppGlyph";
@@ -436,13 +436,23 @@ function FileTree() {
             }}
             onClick={(ev) => {
               if (dragged.current) return;
-              if (e.isDir) toggleDir(e.path);
+              if (e.isDir && isCatalogPath(e.path)) void openFile(e.path);
+              else if (e.isDir) toggleDir(e.path);
               else if (ev.altKey) void useStore.getState().openBeside(e.path);
               else void openFile(e.path);
             }}
             onContextMenu={(ev) => contextFor(ev, e)}
           >
-            <span className={`twist${open ? " open" : ""}`}>{e.isDir && <ChevronRight size={12} />}</span>
+            <span
+              className={`twist${open ? " open" : ""}`}
+              onClick={(ev) => {
+                if (!e.isDir || dragged.current) return;
+                ev.stopPropagation();
+                toggleDir(e.path);
+              }}
+            >
+              {e.isDir && <ChevronRight size={12} />}
+            </span>
             <FileIcon path={e.path} isDir={e.isDir} open={open} />
             <span className="name">{e.name}</span>
             {issues && (issues.e > 0 || issues.w > 0) && (

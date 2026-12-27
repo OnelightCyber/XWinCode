@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ImagePlus, Smartphone } from "lucide-react";
+import { ImagePlus, Palette, Smartphone } from "lucide-react";
 import { t, type TKey } from "../i18n";
+import { squareIcon } from "../lib/assets";
 import { pickFile } from "../lib/dialogs";
 import { api, errorMessage, isTauri } from "../lib/ipc";
 import { allDocs, reloadDoc } from "../lib/models";
@@ -102,32 +103,6 @@ const PERMISSIONS: { key: string; label: TKey }[] = [
   { key: "NSUserTrackingUsageDescription", label: "perm.tracking" },
 ];
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(t("err.imageInvalid")));
-    img.src = src;
-  });
-}
-
-async function toIconPng(dataUrl: string): Promise<string> {
-  const img = await loadImage(dataUrl);
-  const size = 1024;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, size, size);
-  const side = Math.min(img.naturalWidth, img.naturalHeight);
-  const sx = (img.naturalWidth - side) / 2;
-  const sy = (img.naturalHeight - side) / 2;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-  return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
-}
-
 export function ProjectSettingsSheet() {
   const project = useStore((s) => s.project)!;
   const { openSheet, toast } = useStore.getState();
@@ -146,7 +121,7 @@ export function ProjectSettingsSheet() {
 
   const applyImage = async (path: string) => {
     try {
-      const png = await toIconPng(await api.readImageDataUrl(path));
+      const png = await squareIcon(await api.readImageDataUrl(path));
       const icon = await api.setProjectIcon(project.root, png);
       setConfig((c) => (c ? { ...c, icon } : c));
       toast("success", t("ps.icon.saved"));
@@ -388,6 +363,9 @@ export function ProjectSettingsSheet() {
                       <div className="l">{config.icon ? t("ps.icon.current") : t("ps.icon.none")}</div>
                       <div className="h">{t("ps.icon.hint")}</div>
                     </div>
+                    <button className="btn small" onClick={() => openSheet("icon")}>
+                      <Palette size={13} /> {t("ic.design")}
+                    </button>
                     <button className="btn small" onClick={() => void chooseImage()}>
                       <ImagePlus size={13} /> {t("ps.icon.choose")}
                     </button>

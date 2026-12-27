@@ -252,7 +252,7 @@ pub(crate) fn file_name(name: &str, ext: &str) -> String {
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean: String = clean.chars().take(40).collect();
     let device = if clean.is_empty() { "iPhone".to_string() } else { clean };
-    format!("{device} {}.{ext}", chrono::Local::now().format("%Y-%m-%d at %H.%M.%S"))
+    format!("{device} {}.{ext}", crate::clock::file_stamp(std::time::SystemTime::now()))
 }
 
 pub(crate) fn unique(dir: &Path, name: &str, ext: &str) -> PathBuf {
@@ -311,6 +311,71 @@ async fn mount_image(app: &AppHandle, exe: &Path, udid: &str) {
         .kill_on_drop(true)
         .status();
     let _ = timeout(Duration::from_secs(180), run).await;
+}
+
+pub(crate) struct Route {
+    exe: PathBuf,
+    port: u16,
+    pub address: String,
+    pub tunnel: u16,
+}
+
+impl Route {
+    pub async fn ask(&self, args: &[&str], udid: &str, seconds: u64) -> Result<String, String> {
+        let run = env::command(&self.exe)
+            .args(args)
+            .arg(format!("--udid={udid}"))
+            .arg(format!("--tunnel-info-port={}", self.port))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .output();
+        let out = timeout(Duration::from_secs(seconds), run).await.map_err(|_| t!("err.noAnswer"))?.map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(last_line(&String::from_utf8_lossy(&out.stderr)))
+        }
+    }
+
+    pub async fn mount(&self, app: &AppHandle, udid: &str) {
+        mount_image(app, &self.exe, udid).await;
+    }
+}
+
+async fn http_json(port: u16, path: &str) -> Option<serde_json::Value> {
+    let request = async {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).await.ok()?;
+        let mut bytes = Vec::new();
+        stream.take(64 * 1024).read_to_end(&mut bytes).await.ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        serde_json::from_str(text.split_once("\r\n\r\n")?.1.trim()).ok()
+    };
+    timeout(Duration::from_secs(4), request).await.ok().flatten()
+}
+
+pub(crate) async fn route(app: &AppHandle, state: &CaptureState, udid: &str) -> Result<Route, String> {
+    let exe = tool(app, state).await?;
+    if !attached(&exe, udid).await {
+        return Err(t!("err.previewGone"));
+    }
+    let port = agent(app, state, &exe).await?;
+    wait_for_tunnel(port, udid).await;
+    let info = http_json(port, &format!("/tunnel/{udid}")).await.ok_or_else(|| t!("err.debugService"))?;
+    let address = info.get("address").and_then(|a| a.as_str()).map(String::from);
+    let tunnel = info.get("userspaceTunPort").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+    match (address, tunnel) {
+        (Some(address), Some(tunnel)) => Ok(Route { exe, port, address, tunnel }),
+        _ => Err(t!("err.debugService")),
+    }
+}
+
+pub(crate) async fn keep(app: &AppHandle) {
+    if let Some(agent) = app.state::<CaptureState>().agent.lock().await.as_mut() {
+        agent.used = Instant::now();
+    }
 }
 
 #[tauri::command]

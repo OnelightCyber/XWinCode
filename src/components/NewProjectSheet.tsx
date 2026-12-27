@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Library, Smartphone, SquareTerminal } from "lucide-react";
+import { CloudDownload, Database, Library, PanelBottom, Smartphone, Sparkles, SquareTerminal } from "lucide-react";
 import { t, type TKey } from "../i18n";
 import { pickFolder } from "../lib/dialogs";
 import { api, errorMessage } from "../lib/ipc";
@@ -9,7 +9,7 @@ import { Seg } from "./Controls";
 type Platform = "ios" | "windows" | "multi";
 
 interface Template {
-  id: "iosApp" | "executable" | "library";
+  id: "iosApp" | "iosTabs" | "iosData" | "iosApi" | "executable" | "library";
   platform: Platform;
   title: TKey;
   desc: TKey;
@@ -18,6 +18,9 @@ interface Template {
 
 const TEMPLATES: Template[] = [
   { id: "iosApp", platform: "ios", title: "np.tpl.app.title", desc: "np.tpl.app.desc", icon: <Smartphone size={28} strokeWidth={1.7} /> },
+  { id: "iosTabs", platform: "ios", title: "np.tpl.tabs.title", desc: "np.tpl.tabs.desc", icon: <PanelBottom size={28} strokeWidth={1.7} /> },
+  { id: "iosData", platform: "ios", title: "np.tpl.data.title", desc: "np.tpl.data.desc", icon: <Database size={28} strokeWidth={1.7} /> },
+  { id: "iosApi", platform: "ios", title: "np.tpl.api.title", desc: "np.tpl.api.desc", icon: <CloudDownload size={28} strokeWidth={1.7} /> },
   { id: "executable", platform: "windows", title: "np.tpl.cli.title", desc: "np.tpl.cli.desc", icon: <SquareTerminal size={28} strokeWidth={1.7} /> },
   { id: "library", platform: "multi", title: "np.tpl.lib.title", desc: "np.tpl.lib.desc", icon: <Library size={28} strokeWidth={1.7} /> },
 ];
@@ -97,6 +100,15 @@ export function NewProjectSheet() {
                     <span className="tpl-desc">{t(x.desc)}</span>
                   </button>
                 ))}
+                {platform === "ios" && (
+                  <button className="tpl" onClick={() => useStore.getState().openSheet("describe")}>
+                    <span className="tpl-icon">
+                      <Sparkles size={28} strokeWidth={1.7} />
+                    </span>
+                    <span className="tpl-title">{t("ai.describe.title")}</span>
+                    <span className="tpl-desc">{t("ai.describe.short")}</span>
+                  </button>
+                )}
               </div>
               {platform === "ios" && (
                 <div className="card" style={{ marginTop: 16, fontSize: 12 }}>
@@ -114,7 +126,7 @@ export function NewProjectSheet() {
             <div className="form-grid">
               <label>{t("np.productName")}</label>
               <input className="input" autoFocus value={name} placeholder={t("np.placeholderName")} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void create()} />
-              {template.id === "iosApp" && (
+              {template.platform === "ios" && (
                 <>
                   <label>{t("np.orgId")}</label>
                   <input className="input" value={org} onChange={(e) => setOrg(e.target.value)} />
@@ -123,7 +135,7 @@ export function NewProjectSheet() {
                 </>
               )}
               <label>{t("np.interface")}</label>
-              <input className="input" readOnly value={template.id === "iosApp" ? "SwiftUI" : t("np.console")} />
+              <input className="input" readOnly value={template.platform === "ios" ? "SwiftUI" : t("np.console")} />
               <label>{t("np.language")}</label>
               <input className="input" readOnly value="Swift 6" />
               <label>{t("np.location")}</label>

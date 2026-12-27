@@ -98,6 +98,7 @@ export interface AiRequest {
   root: string;
   text: string;
   context: string | null;
+  auto: boolean;
 }
 
 export type AiEvent =
@@ -105,6 +106,7 @@ export type AiEvent =
   | { kind: "thinking"; chat: string; text: string }
   | { kind: "tool"; chat: string; name: string; detail: string }
   | { kind: "edit"; chat: string; path: string; original: string | null; proposed: string }
+  | { kind: "ask"; chat: string; id: number; name: string; input: Record<string, unknown> }
   | { kind: "done"; chat: string; stop: "end" | "refusal" | "maxTokens" | "steps"; model: string; usage: AiUsage }
   | { kind: "error"; chat: string; message: string };
 
@@ -318,4 +320,63 @@ export interface LogLine {
   stream: "stdout" | "stderr" | "system";
   text: string;
   severity?: "error" | "warning" | "note";
+}
+
+export interface CloneSource {
+  url: string;
+  branch: string | null;
+  name: string;
+}
+
+export interface FoundProjects {
+  packages: string[];
+  projects: string[];
+}
+
+export type XcodeNote = "asset" | "color" | "coredata" | "duplicate" | "entitlements" | "minimum" | "objc" | "outside" | "package" | "plural" | "pods" | "script" | "storyboard" | "target" | "vector";
+
+export interface XcodeSummary {
+  project: string;
+  root: string;
+  targets: string[];
+  target: string;
+  bundleId: string;
+  minIos: string;
+  swiftFiles: number;
+  images: number;
+  colors: number;
+  languages: string[];
+  packages: string[];
+  modules: string[];
+  extensions: string[];
+  notes: { code: XcodeNote; items: string[] }[];
+  imported: boolean;
+}
+
+export type Shade = [number, number, number, number];
+
+export interface AssetColor {
+  name: string;
+  path: string;
+  light: Shade | null;
+  dark: Shade | null;
+}
+
+export interface AssetImage {
+  name: string;
+  path: string;
+  template: boolean;
+  pictures: { path: string; scale: number }[];
+}
+
+export interface AssetCatalog {
+  path: string;
+  name: string;
+  colors: AssetColor[];
+  images: AssetImage[];
+}
+
+export interface NewPicture {
+  scale: number;
+  data: string | null;
 }

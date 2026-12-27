@@ -1,17 +1,20 @@
+import { CloneSheet, XcodeSheet } from "./components/ImportSheets";
+import { WidgetSheet } from "./components/WidgetSheet";
 import { useEffect, useState } from "react";
 import { Assistant } from "./components/Assistant";
 import { DebugArea } from "./components/DebugArea";
 import { DevicesSheet } from "./components/DevicesSheet";
-import { EditorArea } from "./components/EditorArea";
 import { Ambient, Hud } from "./components/Hud";
 import { Inspector } from "./components/Inspector";
 import { LibrarySheet } from "./components/Library";
 import { Navigator } from "./components/Navigator";
+import { DescribeSheet, TranslateSheet } from "./components/AiSheets";
 import { NewProjectSheet } from "./components/NewProjectSheet";
 import { ProjectSettingsSheet } from "./components/ProjectSettingsSheet";
 import { QuickOpen } from "./components/QuickOpen";
 import { Resizer, usePanelSize } from "./components/Resizer";
 import { SettingsSheet } from "./components/SettingsSheet";
+import { StarCard } from "./components/StarCard";
 import { Toasts } from "./components/Toasts";
 import { requestClose, Toolbar } from "./components/Toolbar";
 import { UpdateSheet } from "./components/UpdateSheet";
@@ -22,10 +25,35 @@ import { handleKeydown } from "./lib/commands";
 import { pickFile } from "./lib/dialogs";
 import { installGlassPointer } from "./lib/glass";
 import { api, isTauri, on, type TaskDiagnosticEvent, type TaskExitEvent, type TaskOutputEvent, type TaskStartEvent } from "./lib/ipc";
-import { monaco } from "./lib/monaco";
+import { later } from "./lib/later";
+import { loadEditor, setEditorTheme } from "./lib/monaco";
 import { windowsToWsl, wslToWindows } from "./lib/paths";
 import { resultLabel, useStore } from "./lib/store";
 import type { LogLine } from "./lib/types";
+
+const editorArea = later(async () => {
+  await loadEditor();
+  return (await import("./components/EditorArea")).EditorArea;
+});
+
+const iconSheet = later(async () => (await import("./components/IconSheet")).IconSheet);
+
+function IconSlot() {
+  const IconSheet = iconSheet.usePart();
+  return IconSheet && <IconSheet />;
+}
+
+function useIdleEditor() {
+  useEffect(() => {
+    const timer = window.setTimeout(() => void editorArea.fetch().catch(() => undefined), 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
+}
+
+function EditorSlot() {
+  const EditorArea = editorArea.usePart();
+  return EditorArea ? <EditorArea /> : <div style={{ flex: 1 }} />;
+}
 
 function useTaskEvents() {
   useEffect(() => {
@@ -131,7 +159,7 @@ function useTheme() {
     let cancelled = false;
     const apply = (dark: boolean) => {
       document.documentElement.dataset.theme = dark ? "dark" : "light";
-      monaco.editor.setTheme(`xwincode-${editorTheme === "xcode" ? "" : "mono-"}${dark ? "dark" : "light"}`);
+      setEditorTheme(`xwincode-${editorTheme === "xcode" ? "" : "mono-"}${dark ? "dark" : "light"}`);
       if (isTauri)
         void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
           getCurrentWindow()
@@ -171,7 +199,7 @@ function useInterfaceLanguage() {
   useEffect(() => {
     if (pref === undefined) return;
     const lang = resolveLanguage(pref);
-    setLanguage(lang);
+    void setLanguage(lang);
     void api.setLanguage(lang).catch(() => undefined);
   }, [pref]);
 }
@@ -202,6 +230,7 @@ export default function App() {
   const debug = usePanelSize("debug", 230, 110, Math.max(110, Math.min(720, h - 54 - 260)));
 
   useInterfaceLanguage();
+  useIdleEditor();
   useTaskEvents();
   useAiEvents();
   useTheme();
@@ -245,7 +274,7 @@ export default function App() {
             </>
           )}
           <main className="center">
-            <EditorArea />
+            <EditorSlot />
             {showDebug && <Resizer axis="y" onDrag={(d) => debug.drag(-d)} onEnd={debug.end} />}
             <DebugArea height={debug.size} visible={showDebug} />
           </main>
@@ -265,6 +294,12 @@ export default function App() {
       )}
       {!project && settingsLoaded && <Welcome />}
       {sheet === "newProject" && <NewProjectSheet />}
+      {sheet === "widget" && <WidgetSheet />}
+      {sheet === "icon" && <IconSlot />}
+      {sheet === "clone" && <CloneSheet />}
+      {sheet === "xcode" && <XcodeSheet />}
+      {sheet === "describe" && <DescribeSheet />}
+      {sheet === "translate" && project && <TranslateSheet />}
       {sheet === "devices" && <DevicesSheet />}
       {sheet === "settings" && <SettingsSheet />}
       {sheet === "quickOpen" && project && <QuickOpen />}
@@ -272,6 +307,7 @@ export default function App() {
       {sheet === "project" && project && <ProjectSettingsSheet />}
       {sheet === "library" && project && <LibrarySheet />}
       {sheet === "update" && <UpdateSheet />}
+      <StarCard />
       <Hud />
       <Toasts />
     </div>

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { t } from "../../i18n";
 import type { StateEntry } from "../../lib/preview/runtime";
-import type { ViewNode } from "../../lib/preview/types";
+import type { Mod, ViewNode } from "../../lib/preview/types";
 import { Dbl, describe, isNum, isT, num, type V } from "../../lib/preview/values";
+import { useNetwork } from "../../lib/network";
 import { Seg, Select, Switch } from "../Controls";
+import { NetworkView } from "./NetworkView";
 
-export type DockTab = "tree" | "state";
+export type DockTab = "tree" | "state" | "network";
 
 interface Row {
   node: ViewNode;
@@ -22,10 +24,21 @@ function detail(n: ViewNode): string {
   return pick(p.title) || pick(p.placeholder);
 }
 
-const MOD_NAMES: Record<string, string> = { foreground: "foregroundStyle", navTitle: "navigationTitle", fill: "fill", glass: "glassEffect", onTap: "onTapGesture", align: "multilineTextAlignment", rowBg: "listRowBackground", rowSep: "listRowSeparator", rowInsets: "listRowInsets", scrollBg: "scrollContentBackground", effect: "effect", inset: "safeAreaInset", accessory: "tabViewBottomAccessory", aspect: "aspectRatio", scale: "scaleEffect", rotation: "rotationEffect", textCase: "textCase", lineStyle: "lineStyle", gridSpan: "gridCellColumns" };
+const MOD_NAMES: Record<string, string> = { foreground: "foregroundStyle", navTitle: "navigationTitle", fill: "fill", glass: "glassEffect", onTap: "onTapGesture", align: "multilineTextAlignment", rowBg: "listRowBackground", rowSep: "listRowSeparator", rowInsets: "listRowInsets", scrollBg: "scrollContentBackground", effect: "effect", inset: "safeAreaInset", accessory: "tabViewBottomAccessory", aspect: "aspectRatio", scale: "scaleEffect", rotation: "rotationEffect", textCase: "textCase", lineStyle: "lineStyle", gridSpan: "gridCellColumns", menu: "contextMenu", swipe: "swipeActions", move: "onMove", refresh: "refreshable", search: "searchable", select: "selection", sheetStyle: "presentationDetents" };
+
+const PRESENT_NAMES: Record<string, string> = { sheet: "sheet", cover: "fullScreenCover", popover: "popover", alert: "alert", dialog: "confirmationDialog" };
+
+const GESTURE_NAMES: Record<string, string> = { drag: "DragGesture", longPress: "onLongPressGesture", tap: "TapGesture", magnify: "MagnifyGesture", rotate: "RotateGesture" };
+
+function modName(m: Mod): string {
+  if (m.m === "effect") return m.kind;
+  if (m.m === "present") return PRESENT_NAMES[m.kind];
+  if (m.m === "gesture") return GESTURE_NAMES[m.kind];
+  return MOD_NAMES[m.m] ?? m.m;
+}
 
 function modsOf(n: ViewNode): string {
-  const names = (n.mods ?? []).map((m) => (m.m === "effect" ? m.kind : MOD_NAMES[m.m] ?? m.m));
+  const names = (n.mods ?? []).map(modName);
   if (!names.length) return "";
   const shown = names.slice(0, 3).map((x) => `.${x}`).join(" ");
   return names.length > 3 ? `${shown} +${names.length - 3}` : shown;
@@ -209,6 +222,7 @@ export function CanvasDock({
   stage,
   entries,
   onSet,
+  onReload,
 }: {
   tab: DockTab;
   onTab: (tab: DockTab) => void;
@@ -219,15 +233,19 @@ export function CanvasDock({
   stage: HTMLElement | null;
   entries: StateEntry[];
   onSet: (key: string, v: V) => void;
+  onReload: () => void;
 }) {
+  const calls = useNetwork((s) => s.calls.length);
+  const network = t("canvas.dock.network");
   return (
-    <div className="canvas-dock">
+    <div className={`canvas-dock${tab === "network" ? " tall" : ""}`}>
       <div className="dock-head">
         <Seg
           value={tab}
           options={[
             { value: "tree", label: t("canvas.dock.tree") },
             { value: "state", label: entries.length ? `${t("canvas.dock.state")} · ${entries.length}` : t("canvas.dock.state") },
+            { value: "network", label: calls ? `${network} · ${calls}` : network },
           ]}
           onChange={onTab}
         />
@@ -236,7 +254,7 @@ export function CanvasDock({
           <X size={13} />
         </button>
       </div>
-      {tab === "tree" ? <TreeView tree={tree} picked={picked} onPick={onPick} stage={stage} /> : <StateView entries={entries} onSet={onSet} />}
+      {tab === "tree" ? <TreeView tree={tree} picked={picked} onPick={onPick} stage={stage} /> : tab === "state" ? <StateView entries={entries} onSet={onSet} /> : <NetworkView onReload={onReload} />}
     </div>
   );
 }

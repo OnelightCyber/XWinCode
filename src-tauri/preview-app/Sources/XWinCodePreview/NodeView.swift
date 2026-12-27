@@ -15,17 +15,6 @@ extension EnvironmentValues {
     }
 }
 
-struct NodeList: View {
-    let nodes: [ViewNode]
-    let depth: Int
-
-    var body: some View {
-        ForEach(nodes) { node in
-            NodeView(node: node, depth: depth)
-        }
-    }
-}
-
 struct NodeView: View {
     let node: ViewNode
     let depth: Int
@@ -117,25 +106,32 @@ struct BaseView: View {
                 children
             }
         case "List":
-            List {
-                children
-            }
+            ListNode(node: node, depth: depth)
         case "Form":
             Form {
                 children
             }
+            .environment(\.previewInList, true)
         case "Section":
             SectionNode(node: node, depth: depth)
         case "NavigationStack":
-            NavigationStack {
-                children
-            }
+            StackNode(node: node, depth: depth)
         case "TabView":
             TabNode(node: node, depth: depth)
-        case "Group", "ToolbarItem":
+        case "Group", "ToolbarItem", "Page":
             Group {
                 children
             }
+        case "Map":
+            MapNode(node: node, depth: depth)
+        case "Video":
+            VideoNode(node: node, depth: depth)
+        case "Web":
+            WebNode(url: node.string("url") ?? "", html: node.string("html"))
+        case "Table":
+            TableNode(node: node, depth: depth)
+        case "PhotoGrid":
+            PhotoNode(node: node)
         case "Path":
             PathNode(node: node)
         case "Canvas":
@@ -188,18 +184,15 @@ struct SectionNode: View {
     }
 }
 
-struct TabNode: View {
+struct ListNode: View {
     let node: ViewNode
     let depth: Int
 
     var body: some View {
-        TabView {
-            ForEach(node.children) { child in
-                NodeView(node: child, depth: depth + 1)
-                    .tabItem {
-                        Primitives.label(child.mod("tabItem")?.nodes ?? [])
-                    }
-            }
+        List {
+            NodeList(nodes: node.children, depth: depth + 1)
         }
+        .environment(\.previewInList, true)
+        .environment(\.editMode, .constant(node.bool("editing") == true ? .active : .inactive))
     }
 }

@@ -600,7 +600,7 @@ final class PreviewServer: ObservableObject {
         let bounds = screen?.fixedCoordinateSpace.bounds ?? .zero
         send(JSONValue.message([
             ("type", .string("hello")),
-            ("version", .number(1)),
+            ("version", .number(2)),
             ("name", .string(device.name)),
             ("model", .string(device.model)),
             ("machine", .string(DeviceStats.machine)),

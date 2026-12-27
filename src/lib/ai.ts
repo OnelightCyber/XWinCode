@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { t } from "../i18n";
+import { perform } from "./autopilot";
 import { mainSelection } from "./editorRef";
 import { api, errorMessage, on } from "./ipc";
 import { getDoc } from "./models";
@@ -9,7 +10,9 @@ import { useStore } from "./store";
 import type { AiEffort, AiEvent, AiKeyStatus, AiProvider, AiUsage, Diagnostic, Settings } from "./types";
 
 export const CLAUDE_MODELS = [
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
   { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
   { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
@@ -61,13 +64,14 @@ export function needsSetup(s: Settings, keys: AiKeyStatus | null): boolean {
 
 export const EFFORTS: AiEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
-export type EditState = "pending" | "applied" | "rejected" | "stale";
+export type EditState = "pending" | "applied" | "rejected" | "stale" | "undone";
+export type ToolState = "running" | "done" | "failed";
 
 export type AiItem =
   | { id: number; kind: "user"; text: string; chips: string[] }
   | { id: number; kind: "reply"; text: string; thinking: string }
-  | { id: number; kind: "tool"; name: string; detail: string }
-  | { id: number; kind: "edit"; path: string; original: string | null; proposed: string; state: EditState }
+  | { id: number; kind: "tool"; name: string; detail: string; state?: ToolState; image?: string }
+  | { id: number; kind: "edit"; path: string; original: string | null; proposed: string; state: EditState; written?: string }
   | { id: number; kind: "note"; tone: "error" | "info"; text: string };
 
 export interface Attachment {
@@ -84,6 +88,10 @@ interface AiState {
   attachment: Attachment | null;
   includeFile: boolean;
   focusTick: number;
+  auto: boolean;
+  setAuto(on: boolean): void;
+  revert(id: number): Promise<boolean>;
+  revertAll(): Promise<void>;
   send(text: string, extra?: Attachment): Promise<void>;
   stop(): void;
   reset(): void;
@@ -98,6 +106,9 @@ let nextId = 1;
 const newChat = () => `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const st = () => useStore.getState();
 const MAX_SELECTION = 20000;
+let queue: Promise<void> = Promise.resolve();
+let unwritten: string[] = [];
+let ownTask = false;
 
 export function modelOf(s: Settings): string {
   return s.aiModels?.[s.aiProvider] ?? (s.aiProvider === "claude" ? "claude-opus-5-5" : "");
@@ -143,6 +154,11 @@ export const useAi = create<AiState>((set, get) => ({
   attachment: null,
   includeFile: true,
   focusTick: 0,
+  auto: false,
+
+  setAuto(on) {
+    set({ auto: on });
+  },
 
   async send(text, extra) {
     const body = text.trim();
@@ -156,6 +172,10 @@ export const useAi = create<AiState>((set, get) => ({
     if (attachment) parts.push(attachment);
     if (extra) parts.push(extra);
     const context = parts.map((p) => p.text).join("\n\n") || null;
+    const auto = get().auto;
+    if (auto && !(await st().saveAll())) return;
+    queue = Promise.resolve();
+    unwritten = [];
     set((s) => ({
       items: [...s.items, { id: nextId++, kind: "user", text: body, chips: parts.map((p) => p.label) }],
       busy: true,
@@ -172,6 +192,7 @@ export const useAi = create<AiState>((set, get) => ({
         root: project.root,
         text: body,
         context,
+        auto,
       });
     } catch (e) {
       set((s) => ({ busy: false, items: [...s.items, note("error", errorMessage(e))] }));
@@ -181,10 +202,12 @@ export const useAi = create<AiState>((set, get) => ({
   stop() {
     if (!get().busy) return;
     void api.aiCancel(get().chat).catch(() => undefined);
-    set((s) => ({ busy: false, items: [...s.items, note("info", t("ai.stopped"))] }));
+    if (ownTask) void st().stop();
+    set((s) => ({ busy: false, items: [...halt(s.items), note("info", t("ai.stopped"))] }));
   },
 
   reset() {
+    if (get().busy && ownTask) void st().stop();
     void api.aiReset(get().chat).catch(() => undefined);
     set({ chat: newChat(), items: [], busy: false, turnStart: 0, usage: null, attachment: null });
   },
@@ -200,11 +223,19 @@ export const useAi = create<AiState>((set, get) => ({
   async apply(id) {
     const item = get().items.find((i) => i.id === id);
     if (!item || item.kind !== "edit" || item.state === "applied") return;
-    const mark = (state: EditState) => set((s) => ({ items: s.items.map((i) => (i.id === id && i.kind === "edit" ? { ...i, state } : i)) }));
+    const mark = (state: EditState) =>
+      set((s) => ({
+        items: s.items.map((i) => {
+          if (i.id !== id || i.kind !== "edit") return i;
+          if (state !== "applied") return { ...i, state };
+          return { ...i, written: item.proposed, state: i.proposed === item.proposed ? state : i.state };
+        }),
+      }));
     const doc = getDoc(item.path);
     const current = doc ? doc.model.getValue() : await api.readTextFile(item.path).catch(() => null);
-    if (!sameText(current, item.original)) {
+    if (!sameText(current, item.written ?? item.original)) {
       mark("stale");
+      unwritten.push(item.path);
       st().toast("error", t("ai.edit.staleToast", { file: basename(item.path) }));
       return;
     }
@@ -216,14 +247,53 @@ export const useAi = create<AiState>((set, get) => ({
         st().touchDirty();
         if (!(await st().save(item.path))) return;
       } else {
-        if (item.original === null) await api.createDir(dirname(item.path)).catch(() => undefined);
+        const fresh = item.original === null && item.written === undefined;
+        if (fresh) await api.createDir(dirname(item.path)).catch(() => undefined);
         await api.writeTextFile(item.path, item.proposed);
-        if (item.original === null) await st().refreshTree();
+        if (fresh) await st().refreshTree();
       }
       mark("applied");
       st().scheduleGit();
     } catch (e) {
+      unwritten.push(item.path);
       st().toast("error", errorMessage(e));
+    }
+  },
+
+  async revert(id) {
+    const item = get().items.find((i) => i.id === id);
+    if (!item || item.kind !== "edit" || item.written === undefined || get().busy) return false;
+    const doc = getDoc(item.path);
+    const current = doc ? doc.model.getValue() : await api.readTextFile(item.path).catch(() => null);
+    if (!sameText(current, item.written)) {
+      st().toast("error", t("ai.edit.undoStale", { file: basename(item.path) }));
+      return false;
+    }
+    try {
+      if (item.original === null) {
+        await api.deletePath(item.path);
+        st().pathDeleted(item.path);
+      } else if (doc) {
+        const text = item.original;
+        doc.model.pushStackElement();
+        doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text }], () => null);
+        doc.model.pushStackElement();
+        st().touchDirty();
+        if (!(await st().save(item.path))) return false;
+      } else await api.writeTextFile(item.path, item.original);
+      set((s) => ({ items: s.items.map((i) => (i.id === id && i.kind === "edit" ? { ...i, state: "undone", written: undefined } : i)) }));
+      st().scheduleGit();
+      return true;
+    } catch (e) {
+      st().toast("error", errorMessage(e));
+      return false;
+    }
+  },
+
+  async revertAll() {
+    const { items, turnStart } = get();
+    for (const item of items.slice(turnStart).reverse()) {
+      if (item.kind === "edit" && item.state === "applied") await get().revert(item.id);
     }
   },
 
@@ -238,9 +308,58 @@ export const useAi = create<AiState>((set, get) => ({
   },
 }));
 
+const halt = (items: AiItem[]): AiItem[] => items.map((i) => (i.kind === "tool" && i.state === "running" ? { ...i, state: "failed" } : i));
+
+const ASK_NAMES: Record<string, string> = { build_app: "build", run_tests: "test", see_preview: "look", run_app: "run" };
+
+function askDetail(name: string, input: Record<string, unknown>): string {
+  if (name !== "see_preview") return typeof input.filter === "string" ? input.filter : "";
+  const file = typeof input.file === "string" ? basename(input.file) : "";
+  return [typeof input.view === "string" ? input.view : file, input.dark === true ? t("canvas.dark") : "", typeof input.language === "string" ? input.language : ""].filter(Boolean).join(" · ");
+}
+
+function answerAsk(e: Extract<AiEvent, { kind: "ask" }>) {
+  const id = nextId++;
+  const current = () => useAi.getState().chat === e.chat && useAi.getState().busy;
+  useAi.setState((s) => ({ items: [...s.items, { id, kind: "tool", name: ASK_NAMES[e.name] ?? e.name, detail: askDetail(e.name, e.input), state: "running" }] }));
+  queue = queue.then(async () => {
+    if (!current()) return;
+    ownTask = e.name !== "see_preview" && st().task?.status !== "running";
+    const answer = await perform(e.name, e.input).finally(() => {
+      ownTask = false;
+    });
+    if (!current()) return;
+    const changed = [...new Set(unwritten)];
+    if (changed.length) {
+      const root = st().project?.root;
+      answer.text += `\n\nThese files changed on disk while you worked, so your edit was not written. Read them again before you edit them: ${changed.map((p) => (root ? relative(root, p) : p)).join(", ")}`;
+      unwritten = [];
+    }
+    useAi.setState((s) => ({ items: s.items.map((i) => (i.id === id && i.kind === "tool" ? { ...i, state: answer.failed ? "failed" : "done", ...(answer.image ? { image: answer.image } : {}) } : i)) }));
+    await api.aiAnswer(e.id, { ...answer, changed }).catch(() => undefined);
+  });
+}
+
 function handle(e: AiEvent) {
-  const { chat } = useAi.getState();
+  const { chat, auto } = useAi.getState();
   if (e.chat !== chat) return;
+  if (e.kind === "ask") return answerAsk(e);
+  if (e.kind === "done" || e.kind === "error") {
+    void queue.finally(() => {
+      if (useAi.getState().chat === e.chat) record(e);
+    });
+    return;
+  }
+  record(e);
+  if (e.kind !== "edit" || !auto) return;
+  const item = useAi
+    .getState()
+    .items.filter((i) => i.kind === "edit" && i.path === e.path)
+    .pop();
+  if (item) queue = queue.then(() => (useAi.getState().chat === e.chat ? useAi.getState().apply(item.id) : undefined));
+}
+
+function record(e: Exclude<AiEvent, { kind: "ask" }>) {
   useAi.setState((s) => {
     const items = s.items.slice();
     const last = items[items.length - 1];
@@ -256,7 +375,7 @@ function handle(e: AiEvent) {
         items.push({ id: nextId++, kind: "tool", name: e.name, detail: e.detail });
         return { items };
       case "edit": {
-        const at = items.findIndex((i, n) => n >= s.turnStart && i.kind === "edit" && i.path === e.path);
+        const at = items.findIndex((i, n) => n >= s.turnStart && i.kind === "edit" && i.path === e.path && i.state !== "undone" && i.state !== "stale");
         if (at >= 0) {
           const prev = items[at];
           if (prev.kind === "edit") items[at] = { ...prev, proposed: e.proposed, state: "pending" };
@@ -269,7 +388,7 @@ function handle(e: AiEvent) {
       }
       case "error":
         items.push(note("error", e.message));
-        return { items, busy: false };
+        return { items: halt(items), busy: false };
     }
   });
 }
@@ -282,9 +401,13 @@ export function useAiEvents() {
       if (dead) u();
       else stop = u;
     });
+    const leave = useStore.subscribe((s, old) => {
+      if (s.project?.root !== old.project?.root && useAi.getState().items.length) useAi.getState().reset();
+    });
     return () => {
       dead = true;
       stop?.();
+      leave();
     };
   }, []);
 }
@@ -319,6 +442,40 @@ export async function fixWithAi(list: Diagnostic[]) {
   const label =
     errors.length === 1 && first.file ? t("ai.attach.error", { file: basename(first.file), line: first.line }) : t("ai.attach.errors", { count: errors.length });
   await useAi.getState().send(t(errors.length === 1 ? "ai.fixPrompt" : "ai.fixAllPrompt"), { label, text: `Build output:\n\n${blocks.join("\n\n")}` });
+}
+
+export async function describeApp(description: string) {
+  openAssistant();
+  useAi.getState().reset();
+  useAi.setState({ auto: true, includeFile: false });
+  if (!st().canvas) st().toggleCanvas(true);
+  await useAi.getState().send(description, {
+    label: t("ai.describe.chip"),
+    text: `Task: turn this new, empty iPhone project into the app the user describes. The project comes from the template: replace its sample screen.
+
+Plan the screens and the data first, then write the whole app, with working features and realistic sample content, and no placeholder screens. Split it into files: one per screen, and one for the models. Save what the user enters (SwiftData, or UserDefaults for small settings). Use the system look of iOS: NavigationStack, TabView when there are several sections, SF Symbols, system colours, one accent colour that fits the subject, Dynamic Type, dark mode, empty states. Ask for no permission the app does not need, and add no package unless it is essential.
+
+Then finish the job: see_preview each main screen in light mode and at least one in dark mode, and correct the design; build_app until it succeeds; run_app at the end if an iPhone is connected. End with two or three sentences: what the app does, and one idea for the next step.`,
+  });
+}
+
+export async function translateApp(languages: { code: string; name: string }[], shown: string) {
+  if (!languages.length) return;
+  openAssistant();
+  useAi.setState({ auto: true, includeFile: false });
+  const list = languages.map((l) => `${l.name} (${l.code})`).join(", ");
+  await useAi.getState().send(t("ai.translate.prompt", { list: shown }), {
+    label: t("ai.translate.chip"),
+    text: `Task: translate the texts of this app into: ${list}.
+
+1. Read every Swift file and collect the texts the user sees: Text, Label, Button, navigationTitle, Section, TextField, alerts, accessibility labels. SwiftUI looks up string literals by itself; the key is the literal, with %@ for an interpolated string and %lld for an integer. A String held in a variable or returned by a function is not looked up: change it to String(localized: "...") or LocalizedStringKey. Leave identifiers, symbol names, URLs and text typed by the user alone.
+2. Work out the language the texts are written in now. Write one Localizable.strings per language, that language included, in Localization/<code>.lproj/Localizable.strings, as lines like "Save" = "Enregistrer"; with every key in every file. If the project already has .strings files, complete those. xtool does not compile .xcstrings files: if the project has one, move its translations into the .strings files.
+3. Add each .lproj folder to resources in xtool.yml, for example "- Localization/fr.lproj", so that it lands at the root of the app.
+4. Write what a native speaker would expect in an iPhone app: Apple's usual words for common buttons, the informal or formal tone the app already has, short labels. Keep the placeholders, in an order that suits the language. Use %1$@ and %2$@ when the order changes.
+5. Check with see_preview, passing language, that the main screens are translated and that nothing is cut off, starting with the longest language. Then call build_app.
+
+End with a short summary and the texts you were unsure about.`,
+  });
 }
 
 export function askAboutSelection() {

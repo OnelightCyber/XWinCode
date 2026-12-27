@@ -1,32 +1,39 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { LoadReply, LoadRequest } from "./preview/tasks";
 import type {
   AiKeyStatus,
   AiProvider,
-  HistoryEntry,
   AiRequest,
+  AssetCatalog,
   BuildAction,
+  CloneSource,
   Configuration,
   Destination,
   Device,
   DeviceApp,
   Diagnostic,
   Entry,
-  GitBranch,
+  FoundProjects,
   GitBlame,
+  GitBranch,
   GitCommit,
   GitStash,
+  GitStatus,
+  HistoryEntry,
+  InstallRecord,
+  NewPicture,
   PackageInfo,
   PackageRule,
-  GitStatus,
-  InstallRecord,
   ProjectConfig,
   ProjectInfo,
   ProjectSymbol,
   SearchHit,
   SearchOptions,
   Settings,
+  Shade,
   ToolComponent,
+  XcodeSummary,
 } from "./types";
 import { mockInvoke, mockOn } from "./mock";
 
@@ -35,6 +42,8 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return isTauri ? invoke<T>(cmd, args) : mockInvoke<T>(cmd, args);
 }
+
+export type WebInput = { kind: "tap"; x: number; y: number } | { kind: "scroll"; x: number; y: number; dx: number; dy: number } | { kind: "key"; key: string; code: string; vk: number; text: string | null };
 
 export const api = {
   readDir: (path: string) => call<Entry[]>("read_dir", { path }),
@@ -79,13 +88,33 @@ export const api = {
   createProject: (options: { template: string; name: string; organizationId: string; location: string }) =>
     call<ProjectInfo>("create_project", { options }),
   openProject: (path: string) => call<ProjectInfo>("open_project", { path }),
+  findProjects: (path: string) => call<FoundProjects>("find_projects", { path }),
+  xcodeInspect: (path: string, target: string | null) => call<XcodeSummary>("xcode_inspect", { path, target }),
+  xcodeImport: (path: string, target: string | null) => call<ProjectInfo>("xcode_import", { path, target }),
+  widgetAdd: (root: string, request: { name: string; design: string; families: string[] }) => call<{ file: string }>("widget_add", { root, request }),
+  cloneRead: (text: string) => call<CloneSource | null>("clone_read", { text }),
+  cloneStart: (text: string, location: string) => call<string>("clone_start", { text, location }),
+  cloneCancel: () => call<void>("clone_cancel"),
   projectTrusted: (root: string) => call<boolean>("project_trusted", { root }),
   trustProject: (root: string) => call<void>("trust_project", { root }),
   defaultProjectsDir: () => call<string>("default_projects_dir"),
   readProjectConfig: (root: string) => call<ProjectConfig>("read_project_config", { root }),
   writeProjectConfig: (root: string, config: ProjectConfig) => call<void>("write_project_config", { root, config }),
   setProjectIcon: (root: string, pngBase64: string) => call<string>("set_project_icon", { root, pngBase64 }),
+  assetCatalogs: (root: string) => call<AssetCatalog[]>("asset_catalogs", { root }),
+  assetCreate: (root: string) => call<string>("asset_create", { root }),
+  assetColor: (root: string, set: string, light: Shade, dark: Shade | null, fresh: boolean) => call<void>("asset_color", { root, set, light, dark, fresh }),
+  assetImage: (root: string, set: string, template: boolean, pictures: NewPicture[], fresh: boolean) => call<void>("asset_image", { root, set, template, pictures, fresh }),
   readImageDataUrl: (path: string) => call<string>("read_image_data_url", { path }),
+  canvasFetch: (root: string, request: LoadRequest) => call<LoadReply>("canvas_fetch", { root, request }),
+  canvasResource: (root: string, name: string) => call<string | null>("canvas_resource", { root, name }),
+  canvasMedia: (root: string, url: string) => call<string | null>("canvas_media", { root, url }),
+  canvasWebOpen: (root: string, request: { url: string | null; html: string | null; width: number; height: number; dark: boolean }) => call<number>("canvas_web_open", { root, request }),
+  canvasWebLoad: (id: number, url: string | null, html: string | null) => call<void>("canvas_web_load", { id, url, html }),
+  canvasWebSize: (id: number, width: number, height: number) => call<void>("canvas_web_size", { id, width, height }),
+  canvasWebInput: (id: number, input: WebInput) => call<void>("canvas_web_input", { id, input }),
+  canvasWebClose: (id: number) => call<void>("canvas_web_close", { id }),
+  canvasTile: (z: number, x: number, y: number) => call<ArrayBuffer>("canvas_tile", { z, x, y }),
   previewPrepare: () => call<{ root: string; bundleId: string }>("preview_prepare"),
   previewConnect: (udid: string) => call<{ session: number; hello: string }>("preview_connect", { udid }),
   previewSend: (message: string) => call<void>("preview_send", { message }),
@@ -94,6 +123,7 @@ export const api = {
   mirrorStart: (udid: string, os: string | null) => call<number>("mirror_start", { udid, os }),
   mirrorStop: (id: number) => call<void>("mirror_stop", { id }),
   dapStart: (root: string) => call<{ session: number; program: string }>("dap_start", { root }),
+  dapStartPhone: (root: string, udid: string) => call<{ session: number; program: string; commands: string[] }>("dap_start_phone", { root, udid }),
   dapSend: (message: string) => call<void>("dap_send", { message }),
   dapStop: () => call<void>("dap_stop"),
 
@@ -142,6 +172,8 @@ export const api = {
   aiModels: (provider: AiProvider, url: string | null) => call<string[]>("ai_models", { provider, url }),
   aiSend: (request: AiRequest) => call<void>("ai_send", { request }),
   aiCancel: (chat: string) => call<void>("ai_cancel", { chat }),
+  aiAnswer: (id: number, answer: { text: string; failed?: boolean; image?: string | null; changed?: string[] }) => call<void>("ai_answer", { id, answer }),
+  canvasShot: (area: { x: number; y: number; width: number; height: number; scale: number }) => call<string>("canvas_shot", area),
   aiReset: (chat: string) => call<void>("ai_reset", { chat }),
   sendTaskInput: (text: string) => call<void>("send_task_input", { text }),
 };

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use base64::Engine;
 use serde::Deserialize;
 use tauri::{AppHandle, State};
 
@@ -45,6 +46,43 @@ pub fn connection_flag(app: &AppHandle) -> &'static str {
     }
 }
 
+const OVERLAYS: &str = r#"ulimit -n 262144 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
+sdk="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle/toolset-swb.json"
+if [ -f "$sdk" ] && ! grep -q swiftCompiler "$sdk"; then sed -i '/"schemaVersion"/a "swiftCompiler": { "extraCLIOptions": ["-Xfrontend", "-enable-cross-import-overlays"] },' "$sdk"; fi
+"#;
+
+const RELAY: &str = r#"relay="${XDG_CACHE_HOME:-$HOME/.cache}/xwincode/bin"
+if command -v swift >/dev/null && [ "$(command -v swift)" != "$relay/swift" ] && mkdir -p "$relay" && cat > "$relay/swift.$$" <<'END'
+#!/bin/bash
+last=
+builder=
+for word; do
+[ "$last" = --package-path ] && builder=$word
+last=$word
+done
+pins="$builder/../../Package.resolved"
+case $builder in */.xtool-tmp)
+[ -f "$pins" ] && cp "$pins" "$builder/"
+grep -qs '"-ObjC"' "$builder/Package.swift" || sed -i 's/"-Xlinker", "_NSExtensionMain",/"-Xlinker", "_NSExtensionMain", "-Xlinker", "-ObjC",/' "$builder/Package.swift" ;;
+esac
+case " $* " in *" describe --type json "*) if command -v python3 >/dev/null; then "$XWINCODE_SWIFT" "$@" | python3 -I -c "$(base64 -d <<< @DESCRIBE@)"; exit "${PIPESTATUS[0]}"; fi ;; esac
+exec "$XWINCODE_SWIFT" "$@"
+END
+then
+chmod 755 "$relay/swift.$$" && mv -f "$relay/swift.$$" "$relay/swift" && export XWINCODE_SWIFT="$(command -v swift)" PATH="$relay:$PATH"
+fi
+"#;
+
+fn relay() -> String {
+    let script = include_str!("../scripts/describe.py").replace("\r\n", "\n");
+    RELAY.replace("@DESCRIBE@", &base64::engine::general_purpose::STANDARD.encode(script))
+}
+
+fn prelude(root: &Path) -> String {
+    let macros = if crate::macros::needed(root) { crate::macros::prelude() } else { String::new() };
+    format!("{OVERLAYS}{macros}{}{}", crate::catalogs::prelude(), relay())
+}
+
 #[tauri::command]
 pub async fn start_build(
     app: AppHandle,
@@ -52,6 +90,7 @@ pub async fn start_build(
     request: BuildRequest,
 ) -> Result<u64, String> {
     crate::trust::require(&app, &request.root)?;
+    crate::xcode::refresh_shared(Path::new(&request.root));
     let root = Path::new(&request.root);
     let info = project::inspect(root)?;
     let cfg = match request.configuration.as_str() {
@@ -66,15 +105,15 @@ pub async fn start_build(
             _ => None,
         };
         let (label, prelude, command) = match request.action.as_str() {
-            "build" => (t!("task.build", name = info.name), String::new(), format!("xtool dev build -c {cfg}")),
+            "build" => (t!("task.build", name = info.name), prelude(root), format!("xtool dev build -c {cfg}")),
             "run" => {
                 let Some(udid) = device_udid else {
                     return Err(t!("err.runNeedsDevice"));
                 };
                 let conn = connection_flag(&app);
-                (t!("task.runIos", name = info.name), bridge::wsl_prelude()?, format!("xtool dev run -c {cfg} -u {}{conn}", sh_quote(&udid)))
+                (t!("task.runIos", name = info.name), format!("{}{}", prelude(root), bridge::wsl_prelude()?), format!("xtool dev run -c {cfg} -u {}{conn}", sh_quote(&udid)))
             }
-            "archive" => (t!("task.archiveIos", name = info.name), String::new(), "xtool dev build -c release --ipa".to_string()),
+            "archive" => (t!("task.archiveIos", name = info.name), prelude(root), "xtool dev build -c release --ipa".to_string()),
             "clean" => (
                 t!("task.clean", name = info.name),
                 String::new(),
@@ -163,4 +202,22 @@ pub async fn install_app(
             },
         )
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prelude_fits_a_windows_command_line() {
+        let text = format!("{OVERLAYS}{}{}{}", crate::macros::prelude(), crate::catalogs::prelude(), relay());
+        assert!(!text.contains("@DESCRIBE@") && text.len() < 26_000 && !text.contains('\r'), "{}", text.len());
+        assert!(text.contains("ulimit -n") && text.contains("actool") && text.contains("exec \"$XWINCODE_SWIFT\""));
+    }
+
+    #[test]
+    #[ignore]
+    fn write_prelude() {
+        std::fs::write(std::env::var("PRELUDE_OUT").unwrap(), format!("{OVERLAYS}{}{}{}", crate::macros::prelude(), crate::catalogs::prelude(), relay())).unwrap();
+    }
 }

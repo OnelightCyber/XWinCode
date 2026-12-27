@@ -16,6 +16,9 @@ export interface AnimCurve {
   kind: string;
   duration?: number;
   bounce?: number;
+  delay?: number;
+  repeat?: number;
+  reverse?: boolean;
 }
 
 export type TextStyle =
@@ -75,7 +78,7 @@ export type Mod =
   | { m: "lineSpacing"; value: number }
   | { m: "foreground"; color: ColorSpec }
   | { m: "tint"; color: ColorSpec }
-  | { m: "background"; color?: ColorSpec; shape?: ShapeSpec; view?: ViewNode[]; material?: string }
+  | { m: "background"; color?: ColorSpec; shape?: ShapeSpec; view?: ViewNode[]; material?: string; widget?: boolean }
   | { m: "overlay"; view: ViewNode[]; alignment?: string }
   | { m: "clip"; shape: ShapeSpec }
   | { m: "cornerRadius"; radius: number }
@@ -86,7 +89,7 @@ export type Mod =
   | { m: "rotation"; degrees: number }
   | { m: "scale"; value: number }
   | { m: "align"; value: "leading" | "center" | "trailing" }
-  | { m: "lineLimit"; value: number }
+  | { m: "lineLimit"; value: number; min?: number }
   | { m: "buttonStyle"; value: string }
   | { m: "controlSize"; value: string }
   | { m: "navTitle"; title: string; mode?: string }
@@ -105,20 +108,58 @@ export type Mod =
   | { m: "listStyle"; value: string }
   | { m: "pickerStyle"; value: string }
   | { m: "textFieldStyle"; value: string }
-  | { m: "onTap"; event: string }
+  | { m: "onTap"; event: string; count?: number }
   | { m: "animation"; curve: AnimCurve; value?: string }
-  | { m: "transition"; kind: string; edge?: string }
+  | { m: "transition"; kind: string; edge?: string; leave?: string; leaveEdge?: string }
+  | { m: "symbolEffect"; effect: string; key?: string; on: boolean; repeat?: number; down?: boolean }
+  | { m: "content"; kind: string }
+  | { m: "match"; id: string; source: boolean }
   | { m: "toolbar"; items: { placement: string; view: ViewNode[] }[] }
   | { m: "inset"; edge: "top" | "bottom" | "leading" | "trailing"; view: ViewNode[] }
   | { m: "accessory"; view: ViewNode[] }
   | { m: "mask"; view: ViewNode[] }
+  | { m: "track"; value: number }
+  | { m: "baseline"; value: number }
+  | { m: "digits" }
+  | { m: "shrink"; value: number }
+  | { m: "fixed"; x: boolean; y: boolean }
+  | { m: "priority"; value: number }
+  | { m: "z"; value: number }
+  | { m: "blend"; value: string }
+  | { m: "multiply"; color: ColorSpec }
+  | { m: "redacted" }
+  | { m: "relative"; x?: { scale: number; plus: number }; y?: { scale: number; plus: number }; alignment?: string }
+  | { m: "contentPad"; top: number; leading: number; bottom: number; trailing: number }
+  | { m: "listGap"; row?: number; section?: number }
+  | { m: "prominent" }
+  | { m: "borderShape"; value: string; radius?: number }
+  | { m: "toggleStyle"; value: string }
+  | { m: "labelsHidden" }
+  | { m: "symbolVariant"; value: string }
+  | { m: "bars"; nav?: boolean; tab?: boolean; back?: boolean }
+  | { m: "subtitle"; text: string }
   | { m: "glass"; shape?: ShapeSpec; tint?: ColorSpec; clear?: boolean; interactive?: boolean }
   | { m: "effect"; kind: "blur" | "brightness" | "contrast" | "saturation" | "grayscale" | "hueRotation" | "colorInvert"; value: number }
   | { m: "position"; x: number; y: number }
   | { m: "gridSpan"; value: number }
   | { m: "lineStyle"; width: number; dash?: number[] }
   | { m: "badge"; text: string }
-  | { m: "search"; prompt: string }
+  | { m: "search"; prompt: string; text?: string; event?: string }
+  | {
+      m: "present";
+      kind: "sheet" | "cover" | "popover" | "alert" | "dialog";
+      event: string;
+      view: ViewNode[];
+      message?: ViewNode[];
+      title?: string;
+    }
+  | { m: "sheetStyle"; detents?: (number | "medium" | "large" | { fraction: number })[]; grabber?: boolean; radius?: number; color?: ColorSpec; material?: string; locked?: boolean; popover?: boolean }
+  | { m: "menu"; view: ViewNode[]; preview?: ViewNode[] }
+  | { m: "swipe"; edge: "leading" | "trailing"; full: boolean; view: ViewNode[]; remove?: boolean }
+  | { m: "move"; event: string; index: number }
+  | { m: "refresh"; event: string }
+  | { m: "select"; event: string; on: boolean }
+  | { m: "gesture"; kind: "drag" | "longPress" | "tap" | "magnify" | "rotate"; event: string; min: number; duration: number; count: number }
   | { m: "scrollBg"; hidden: boolean }
   | { m: "rowBg"; color?: ColorSpec; view?: ViewNode[] }
   | { m: "rowSep"; hidden: boolean }
@@ -142,6 +183,12 @@ export function modViews(m: Mod): [string, ViewNode[]][] {
       return [["a", m.view]];
     case "mask":
       return [["k", m.view]];
+    case "present":
+      return m.message ? [["p", m.view], ["q", m.message]] : [["p", m.view]];
+    case "menu":
+      return m.preview ? [["c", m.view], ["w", m.preview]] : [["c", m.view]];
+    case "swipe":
+      return [["y", m.view]];
     default:
       return [];
   }
@@ -156,7 +203,12 @@ export function mapModViews(m: Mod, fn: (n: ViewNode) => ViewNode): Mod {
     case "inset":
     case "accessory":
     case "mask":
+    case "swipe":
       return { ...m, view: m.view.map(fn) };
+    case "present":
+      return m.message ? { ...m, view: m.view.map(fn), message: m.message.map(fn) } : { ...m, view: m.view.map(fn) };
+    case "menu":
+      return m.preview ? { ...m, view: m.view.map(fn), preview: m.preview.map(fn) } : { ...m, view: m.view.map(fn) };
     case "tabItem":
       return { ...m, label: m.label.map(fn) };
     case "toolbar":

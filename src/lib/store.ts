@@ -6,9 +6,10 @@ import { api, errorMessage } from "./ipc";
 import { setGitContext, touchGitMarks } from "./git";
 import { formatModel, startLsp, stopLsp } from "./lsp";
 import { allDocs, createDoc, disposeAll, disposeDoc, getDoc, isDirty, markSaved, moveDoc, syncDoc } from "./models";
-import { basename, dirname, isImagePath, join, normalize, relative, samePath } from "./paths";
+import { loadEditor } from "./monaco";
+import { basename, dirname, isVisualPath, join, normalize, relative, samePath } from "./paths";
 import { findUpdate, installUpdate, type UpdateInfo } from "./updater";
-import type {
+import type { FoundProjects,
   BuildAction,
   Configuration,
   Destination,
@@ -26,7 +27,7 @@ import type {
   ToolComponent,
 } from "./types";
 
-export type Sheet = null | "newProject" | "devices" | "settings" | "quickOpen" | "commands" | "project" | "library" | "update";
+export type Sheet = null | "newProject" | "devices" | "settings" | "quickOpen" | "commands" | "project" | "library" | "update" | "describe" | "translate" | "clone" | "xcode" | "widget" | "icon";
 
 export interface TerminalTab {
   key: number;
@@ -100,6 +101,7 @@ interface State {
   assistant: boolean;
   navTab: NavTab;
   sheet: Sheet;
+  found: FoundProjects | null;
   settingsTab: SettingsTab;
   toolchain: ToolComponent[] | null;
   toolchainLoading: boolean;
@@ -124,6 +126,7 @@ interface State {
   git: GitStatus | null;
   gitBusy: boolean;
   fsTick: number;
+  assetsTick: number;
   compare: string | null;
   compareSource: CompareSource | null;
   side: string | null;
@@ -139,6 +142,7 @@ interface Actions {
   init(): Promise<void>;
   updateSettings(patch: Partial<Settings>): Promise<void>;
   openProject(path: string): Promise<void>;
+  lookInside(path: string): Promise<boolean>;
   loadProject(info: ProjectInfo): Promise<void>;
   setProject(info: ProjectInfo): Promise<void>;
   ensureTrusted(): Promise<boolean>;
@@ -307,6 +311,7 @@ export const useStore = create<Store>((set, get) => ({
   assistant: false,
   navTab: "project",
   sheet: null,
+  found: null,
   settingsTab: "general",
   toolchain: null,
   toolchainLoading: false,
@@ -330,6 +335,7 @@ export const useStore = create<Store>((set, get) => ({
   git: null,
   gitBusy: false,
   fsTick: 0,
+  assetsTick: 0,
   compare: null,
   compareSource: null,
   side: null,
@@ -392,8 +398,20 @@ export const useStore = create<Store>((set, get) => ({
       const info = await api.openProject(path);
       await get().setProject(info);
     } catch (e) {
-      get().toast("error", errorMessage(e));
+      if (!(await get().lookInside(path))) get().toast("error", errorMessage(e));
     }
+  },
+
+  async lookInside(path) {
+    const found = await api.findProjects(path).catch(() => null);
+    if (!found || (!found.projects.length && !found.packages.length)) return false;
+    if (!found.projects.length && found.packages.length === 1 && found.packages[0] !== path) {
+      await get().openProject(found.packages[0]);
+      return true;
+    }
+    if (!found.projects.length && found.packages.includes(path)) return false;
+    set({ found, sheet: "xcode" });
+    return true;
   },
 
   async setProject(info) {
@@ -521,12 +539,13 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   async refreshTree() {
-    const { expanded, project } = get();
+    const { dirs, expanded, project } = get();
     if (!project) return;
-    const open = Object.entries(expanded)
-      .filter(([, v]) => v)
-      .map(([p]) => p);
-    await Promise.all(open.map((p) => get().loadDir(p)));
+    const folders = Object.values(dirs)
+      .flat()
+      .filter((e) => e.isDir)
+      .map((e) => e.path);
+    await Promise.all([project.root, ...folders].filter((p) => expanded[k(p)]).map((p) => get().loadDir(p)));
     get().scheduleGit();
   },
 
@@ -537,13 +556,13 @@ export const useStore = create<Store>((set, get) => ({
   async openFile(rawPath, at) {
     const path = normalize(rawPath);
     const { tabs } = get();
-    if (isImagePath(path)) {
+    if (isVisualPath(path)) {
       set({ tabs: tabs.some((p) => samePath(p, path)) ? tabs : [...tabs, path], active: path, selected: path });
       return;
     }
     if (!getDoc(path)) {
       try {
-        const content = await api.readTextFile(path);
+        const [content] = await Promise.all([api.readTextFile(path), loadEditor()]);
         createDoc(path, content);
       } catch (e) {
         get().toast("error", t("toast.fileError", { name: basename(path), error: errorMessage(e) }));
@@ -711,9 +730,10 @@ export const useStore = create<Store>((set, get) => ({
     const wanted = rawPath ?? get().active;
     if (!wanted) return;
     const path = normalize(wanted);
-    if (!isImagePath(path) && !getDoc(path)) {
+    if (!isVisualPath(path) && !getDoc(path)) {
       try {
-        createDoc(path, await api.readTextFile(path));
+        const [content] = await Promise.all([api.readTextFile(path), loadEditor()]);
+        createDoc(path, content);
       } catch (e) {
         get().toast("error", t("toast.fileError", { name: basename(path), error: errorMessage(e) }));
         return;

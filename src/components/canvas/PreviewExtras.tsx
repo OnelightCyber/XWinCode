@@ -1,6 +1,7 @@
+import { Glass } from "./PreviewGlass";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { cssColor } from "../../lib/preview/colors";
-import { sfSymbol } from "../../lib/preview/sf";
+import { SfIcon } from "./PreviewSymbol";
 import type { ColorSpec, Mod, ViewNode } from "../../lib/preview/types";
 
 export interface DrawEnv {
@@ -34,7 +35,7 @@ interface Op {
 
 const PALETTE = ["blue", "green", "orange", "purple", "red", "cyan", "yellow", "pink", "indigo", "mint"];
 
-function useBox(report?: (width: number, height: number) => void): [RefObject<HTMLDivElement | null>, { w: number; h: number }] {
+export function useBox(report?: (width: number, height: number) => void): [RefObject<HTMLDivElement | null>, { w: number; h: number }] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const latest = useRef(report);
@@ -109,7 +110,7 @@ export function GlassDisc({ className, style, tint, children }: { className: str
   const d = Math.min(box.w, box.h);
   return (
     <div ref={ref} style={{ ...style, isolation: "isolate" }}>
-      <div className={className} style={{ position: "absolute", zIndex: -1, width: d, height: d, left: (box.w - d) / 2, top: (box.h - d) / 2, borderRadius: "50%", ["--pv-glass-tint" as string]: tint } as CSSProperties} />
+      <Glass className={className} style={{ position: "absolute", zIndex: -1, width: d, height: d, left: (box.w - d) / 2, top: (box.h - d) / 2, borderRadius: "50%", ["--pv-glass-tint" as string]: tint } as CSSProperties} />
       {children}
     </div>
   );
@@ -252,25 +253,24 @@ export function Placeholder({ node }: { node: ViewNode }) {
   const kind = String(node.props.kind ?? "");
   const name = String(node.props.name ?? "");
   if (node.props.error) {
-    const { icon: Warn } = sfSymbol("exclamationmark.triangle");
     return (
       <div className="pv-issue" title={name}>
-        <Warn width="1.05em" height="1.05em" strokeWidth={2.1} />
+        <SfIcon name="exclamationmark.triangle" />
         <span>{name}</span>
       </div>
     );
   }
-  const { icon: Icon } = sfSymbol(PLACEHOLDER_ICON[kind] ?? "questionmark.circle");
+  const icon = PLACEHOLDER_ICON[kind] ?? "questionmark.circle";
   if (LARGE_PLACEHOLDERS.has(kind))
     return (
       <div className={`pv-placeholder ${kind}`}>
-        <Icon width="26" height="26" strokeWidth={1.7} />
+        <SfIcon name={icon} size="26px" />
         <span>{name}</span>
       </div>
     );
   return (
     <div className="pv-unsupported">
-      <Icon width="1.05em" height="1.05em" strokeWidth={2.1} />
+      <SfIcon name={icon} />
       <span>{name}</span>
     </div>
   );

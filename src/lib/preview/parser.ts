@@ -4,6 +4,7 @@ import { lex, SyntaxError, type StrChunk, type Token } from "./lexer";
 export interface Arg {
   label: string | null;
   value: Expr;
+  ref?: boolean;
 }
 
 export interface Trailing {
@@ -29,13 +30,14 @@ export type Expr =
   | StrExpr
   | { k: "bool"; v: boolean; pos: number }
   | { k: "nil"; pos: number }
-  | { k: "id"; name: string; pos: number }
+  | { k: "id"; name: string; pos: number; of?: string }
   | { k: "member"; base: Expr | null; name: string; pos: number }
   | { k: "call"; callee: Expr; args: Arg[]; trailing: Trailing[]; pos: number }
   | { k: "sub"; base: Expr; args: Arg[]; pos: number }
   | Closure
   | { k: "bin"; op: string; l: Expr; r: Expr; pos: number }
   | { k: "un"; op: string; e: Expr; pos: number }
+  | { k: "try"; force: boolean; e: Expr; pos: number }
   | { k: "tern"; c: Expr; a: Expr; b: Expr; pos: number }
   | { k: "array"; items: Expr[]; pos: number }
   | { k: "dict"; entries: [Expr, Expr][]; pos: number }
@@ -53,17 +55,27 @@ export interface SwitchCase {
 
 export type Stmt =
   | { k: "expr"; e: Expr; pos: number; end?: number; file?: string }
-  | { k: "decl"; names: string[]; init: Expr | null; type: string | null; pos: number }
+  | { k: "decl"; names: string[]; init: Expr | null; type: string | null; pos: number; fn?: Method }
   | { k: "assign"; target: Expr; op: string; value: Expr; pos: number }
   | { k: "if"; conds: Cond[]; then: Stmt[]; else: Stmt[] | null; pos: number }
   | { k: "guard"; conds: Cond[]; else: Stmt[]; pos: number }
   | { k: "for"; names: string[]; seq: Expr; where: Expr | null; body: Stmt[]; pos: number }
-  | { k: "while"; cond: Expr; body: Stmt[]; pos: number }
+  | { k: "while"; conds: Cond[]; body: Stmt[]; after?: boolean; pos: number }
   | { k: "switch"; subject: Expr; cases: SwitchCase[]; pos: number }
   | { k: "return"; e: Expr | null; pos: number }
   | { k: "break"; pos: number }
   | { k: "continue"; pos: number }
-  | { k: "seq"; body: Stmt[]; pos: number };
+  | { k: "seq"; body: Stmt[]; pos: number }
+  | { k: "do"; body: Stmt[]; catches: Catch[]; pos: number }
+  | { k: "throw"; e: Expr; pos: number }
+  | { k: "defer"; body: Stmt[]; pos: number };
+
+export interface Catch {
+  name: string | null;
+  type: string | null;
+  pattern: Expr | null;
+  body: Stmt[];
+}
 
 export interface Accessor {
   param: string;
@@ -73,6 +85,7 @@ export interface Accessor {
 export interface Property {
   name: string;
   attrs: string[];
+  attrArgs?: Arg[];
   isStatic: boolean;
   isLazy: boolean;
   mutable: boolean;
@@ -91,6 +104,7 @@ export interface Param {
   name: string;
   type: string;
   def: Expr | null;
+  inout?: boolean;
 }
 
 export interface Method {
@@ -101,11 +115,13 @@ export interface Method {
   ret: string | null;
   pos: number;
   file?: string;
+  generics?: string[];
 }
 
 export interface EnumCase {
   name: string;
   raw: Expr | null;
+  payload?: { label: string | null; type: string }[];
 }
 
 export interface TypeDecl {
@@ -120,6 +136,8 @@ export interface TypeDecl {
   attrs: string[];
   pos: number;
   file?: string;
+  owner?: string;
+  short?: string;
 }
 
 export interface ProtocolDecl {
@@ -131,6 +149,10 @@ export interface PreviewDecl {
   name: string | null;
   body: Stmt[];
   pos: number;
+  traits: Expr[];
+  family?: Expr;
+  timeline?: Stmt[];
+  provider?: Stmt[];
 }
 
 export interface FileAST {
@@ -317,6 +339,19 @@ class Parser {
     } while (depth > 0);
   }
 
+  private attrArgs(name: string): Arg[] | undefined {
+    if ((name !== "Query" && name !== "Relationship" && name !== "Parameter") || !this.isPunct("(")) return undefined;
+    const save = this.i;
+    try {
+      return this.args();
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+      return undefined;
+    } finally {
+      this.i = save;
+    }
+  }
+
   private skipAttrArgs(): string {
     if (!this.isPunct("(") || this.tok.space) return "";
     const start = this.tok.pos;
@@ -396,13 +431,24 @@ class Parser {
       if (tok.value === "Preview") {
         this.next();
         let name: string | null = null;
+        let traits: Expr[] = [];
+        let family: Expr | undefined;
         if (this.isPunct("(")) {
           const args = this.args();
+          const from = args.findIndex((a) => a.label === "traits");
+          if (from >= 0) traits = args.slice(from).map((a) => a.value);
+          family = args.find((a) => a.label === "as")?.value;
           const first = args.find((a) => a.label === null);
           if (first?.value.k === "str") name = first.value.parts.filter((p) => typeof p === "string").join("");
         }
         const body = this.block();
-        ast.previews.push({ name, body, pos: tok.pos });
+        const extra: Record<string, Stmt[]> = {};
+        while (this.kindIs("id") && this.peek().value === ":" && this.peek(2).value === "{") {
+          const label = this.next().value;
+          this.next();
+          extra[label] = this.block();
+        }
+        ast.previews.push({ name, body, pos: tok.pos, traits, ...(family ? { family } : {}), ...(extra.timeline ? { timeline: extra.timeline } : {}), ...(extra.timelineProvider ? { provider: extra.timelineProvider } : {}) });
         return;
       }
       this.next();
@@ -448,7 +494,7 @@ class Parser {
         return;
       case "let":
       case "var":
-        ast.globals.push(this.property(attrs, false, false));
+        ast.globals.push(...this.properties(attrs, false, false));
         return;
       default:
         this.next();
@@ -462,7 +508,8 @@ class Parser {
   private typeDeclBody(attrs: string[]): TypeDecl {
     const kw = this.next();
     const kind = (kw.value === "actor" ? "class" : kw.value) as TypeDecl["kind"];
-    let name = this.ident();
+    const listed = kind === "extension" && this.isPunct("[") ? this.castType() : null;
+    let name = listed === null ? this.ident() : listed.includes(":") ? "Dictionary" : "Array";
     while (this.isPunct(".") && this.peek().kind === "id") {
       this.next();
       name = this.ident();
@@ -507,11 +554,13 @@ class Parser {
 
   private member(decl: TypeDecl) {
     const attrs: string[] = [];
+    let given: Arg[] | undefined;
     let isStatic = false;
     let isLazy = false;
     for (;;) {
       if (this.kindIs("attr")) {
         const name = this.next().value;
+        given = this.attrArgs(name) ?? given;
         attrs.push(name + this.skipAttrArgs());
       } else if (this.kindIs("id") && MODIFIERS.has(this.tok.value)) {
         if (this.tok.value === "static") isStatic = true;
@@ -526,6 +575,7 @@ class Parser {
     const tok = this.tok;
     if (tok.kind === "pound") {
       this.next();
+      if (this.tok.value === "<") this.skipBalanced("<", ">");
       if (this.isPunct("(")) this.skipBalanced("(", ")");
       return;
     }
@@ -535,9 +585,12 @@ class Parser {
     }
     switch (tok.value) {
       case "var":
-      case "let":
-        decl.props.push(this.property(attrs, isStatic, isLazy));
+      case "let": {
+        const list = this.properties(attrs, isStatic, isLazy);
+        const initial = attrs.some((a) => a.startsWith("Parameter")) ? given?.find((a) => a.label === "default")?.value : undefined;
+        for (const made of list) decl.props.push({ ...made, ...(given ? { attrArgs: given } : {}), ...(initial && !made.init ? { init: initial } : {}) });
         return;
+      }
       case "func":
         decl.methods.push(this.method(isStatic));
         return;
@@ -545,7 +598,7 @@ class Parser {
         this.next();
         if (this.is("?") || this.is("!")) this.next();
         const params = this.params();
-        if (this.isKw("throws") || this.isKw("async")) this.next();
+        while (this.isKw("throws") || this.isKw("async") || this.isKw("rethrows")) this.next();
         const body = this.isPunct("{") ? this.block() : [];
         decl.inits.push({ name: "init", params, body, isStatic: false, ret: null, pos: tok.pos, file: this.fileId });
         return;
@@ -554,10 +607,10 @@ class Parser {
         this.next();
         do {
           const name = this.ident();
-          if (this.isPunct("(")) this.skipBalanced("(", ")");
+          const payload = this.isPunct("(") ? this.payload() : undefined;
           let raw: Expr | null = null;
           if (this.eat("=")) raw = this.expr();
-          decl.cases.push({ name, raw });
+          decl.cases.push({ name, raw, ...(payload ? { payload } : {}) });
         } while (this.eat(","));
         return;
       case "struct":
@@ -565,7 +618,9 @@ class Parser {
       case "enum":
       case "actor":
       case "extension": {
-        this.nested.push(this.typeDecl(attrs));
+        const inner = this.typeDecl(attrs);
+        inner.owner ??= decl.name;
+        this.nested.push(inner);
         return;
       }
       case "subscript": {
@@ -590,7 +645,7 @@ class Parser {
     }
   }
 
-  private property(attrs: string[], isStatic: boolean, isLazy: boolean): Property {
+  private properties(attrs: string[], isStatic: boolean, isLazy: boolean): Property[] {
     const kw = this.next();
     let name: string;
     if (this.isPunct("(")) {
@@ -603,12 +658,17 @@ class Parser {
     let acc: Accessors = { getter: null, setter: null, didSet: null, willSet: null };
     if (this.eat("=")) init = this.expr();
     if (this.isPunct("{") && (!this.tok.nl || init === null)) acc = this.accessors(init === null);
+    const shared = { attrs, isStatic, isLazy, mutable: kw.value === "var", file: this.fileId };
+    const list: Property[] = [{ name, ...shared, type, init, ...acc, pos: kw.pos }];
     while (this.eat(",")) {
-      this.ident();
-      if (this.eat(":")) this.typeText((t) => t.value === "=" || t.value === ",");
-      if (this.eat("=")) this.expr();
+      const pos = this.tok.pos;
+      const next = this.ident();
+      const kind = this.eat(":") ? this.typeText((t) => t.value === "=" || t.value === ",") : null;
+      const value = this.eat("=") ? this.expr() : null;
+      list.push({ name: next, ...shared, type: kind, init: value, getter: null, setter: null, didSet: null, willSet: null, pos });
     }
-    return { name, attrs, isStatic, isLazy, mutable: kw.value === "var", type, init, ...acc, pos: kw.pos, file: this.fileId };
+    for (let i = list.length - 2; i >= 0; i--) if (!list[i].type && !list[i].init && !list[i].getter) list[i].type = list[i + 1].type;
+    return list;
   }
 
   private observerAhead(): boolean {
@@ -654,6 +714,37 @@ class Parser {
     return out;
   }
 
+  private payload(): { label: string | null; type: string }[] {
+    const out: { label: string | null; type: string }[] = [];
+    this.expect("(");
+    while (!this.isPunct(")") && !this.atEnd()) {
+      let label: string | null = null;
+      if (this.kindIs("id") && this.peek().kind === "punct" && this.peek().value === ":") {
+        label = this.ident();
+        this.next();
+      }
+      const type = this.typeText((t) => t.value === "," || t.value === ")" || t.value === "=");
+      if (this.eat("=")) this.expr();
+      out.push({ label: label === "_" ? null : label, type });
+      if (!this.eat(",")) break;
+    }
+    this.expect(")");
+    return out;
+  }
+
+  private compoundName(): boolean {
+    let i = 1;
+    for (;;) {
+      const name = this.peek(i);
+      const colon = this.peek(i + 1);
+      if (name.kind !== "id" && name.value !== "_") return false;
+      if (colon.kind !== "punct" || colon.value !== ":") return false;
+      const after = this.peek(i + 2);
+      if (after.kind === "punct" && after.value === ")") return true;
+      i += 2;
+    }
+  }
+
   private params(): Param[] {
     const out: Param[] = [];
     this.expect("(");
@@ -667,11 +758,12 @@ class Parser {
         label = first === "_" ? null : first;
       }
       this.expect(":");
-      while (this.kindIs("attr") || this.isKw("inout") || this.isKw("sending")) this.next();
+      let inout = false;
+      while (this.kindIs("attr") || this.isKw("inout") || this.isKw("sending")) inout = this.next().value === "inout" || inout;
       const type = this.typeText((t) => t.value === "," || t.value === ")" || t.value === "=");
       let def: Expr | null = null;
       if (this.eat("=")) def = this.expr();
-      out.push({ label, name, type, def });
+      out.push(inout ? { label, name, type, def, inout } : { label, name, type, def });
       if (!this.eat(",")) break;
     }
     this.expect(")");
@@ -681,7 +773,7 @@ class Parser {
   private method(isStatic: boolean): Method {
     const kw = this.next();
     const name = this.kindIs("id") ? this.ident() : this.next().value;
-    if (this.tok.value === "<") this.skipBalanced("<", ">");
+    const generics = this.tok.value === "<" ? this.genericNames() : undefined;
     const params = this.params();
     while (this.isKw("async") || this.isKw("throws") || this.isKw("rethrows")) {
       this.next();
@@ -690,7 +782,27 @@ class Parser {
     const ret = this.eat("->") ? this.typeText((t) => t.value === "{" || t.value === "where") : null;
     if (this.isKw("where")) while (!this.isPunct("{") && !this.atEnd()) this.next();
     const body = this.isPunct("{") ? this.block() : [];
-    return { name, params, body, isStatic, ret, pos: kw.pos, file: this.fileId };
+    return { name, params, body, isStatic, ret, pos: kw.pos, file: this.fileId, generics };
+  }
+
+  private genericNames(): string[] {
+    const from = this.i;
+    this.skipBalanced("<", ">");
+    const out: string[] = [];
+    let depth = 0;
+    let fresh = false;
+    for (const tok of this.t.slice(from, this.i)) {
+      if (tok.value === "<") {
+        depth++;
+        fresh = depth === 1;
+      } else if (tok.value === ">") depth--;
+      else if (tok.value === "," && depth === 1) fresh = true;
+      else {
+        if (fresh && tok.kind === "id") out.push(tok.value);
+        fresh = false;
+      }
+    }
+    return out;
   }
 
   block(): Stmt[] {
@@ -706,7 +818,8 @@ class Parser {
       if (this.eat(";")) continue;
       if (this.kindIs("pound")) {
         this.next();
-        while (!this.tok.nl && !this.atEnd()) this.next();
+        if (this.isPunct("(")) this.skipBalanced("(", ")");
+        while (!this.tok.nl && !this.isPunct("}") && !this.atEnd()) this.next();
         continue;
       }
       const before = this.i;
@@ -802,16 +915,15 @@ class Parser {
         }
         case "while": {
           this.next();
-          const cond = this.expr(true);
-          return { k: "while", cond, body: this.block(), pos: tok.pos };
+          const conds = this.conds();
+          return { k: "while", conds, body: this.block(), pos: tok.pos };
         }
         case "repeat": {
           this.next();
           const body = this.block();
           if (this.isKw("while")) {
             this.next();
-            const cond = this.expr();
-            return { k: "while", cond, body, pos: tok.pos };
+            return { k: "while", conds: [{ k: "expr", e: this.expr() }], body, after: true, pos: tok.pos };
           }
           return { k: "if", conds: [{ k: "expr", e: { k: "bool", v: true, pos: tok.pos } }], then: body, else: null, pos: tok.pos };
         }
@@ -820,6 +932,11 @@ class Parser {
         case "return": {
           this.next();
           const e = this.tok.nl || this.isPunct("}") || this.isPunct(";") ? null : this.expr();
+          if (e && !this.tok.nl && ASSIGN.has(this.tok.value)) {
+            const op = this.next().value;
+            const then: Stmt[] = [{ k: "assign", target: e, op, value: this.expr(), pos: tok.pos }, { k: "return", e: null, pos: tok.pos }];
+            return { k: "if", conds: [{ k: "expr", e: { k: "bool", v: true, pos: tok.pos } }], then, else: null, pos: tok.pos };
+          }
           return { k: "return", e, pos: tok.pos };
         }
         case "break":
@@ -833,26 +950,36 @@ class Parser {
           return { k: "break", pos: tok.pos };
         case "do": {
           this.next();
+          if (this.isKw("throws")) {
+            this.next();
+            if (this.isPunct("(")) this.skipBalanced("(", ")");
+          }
           const body = this.block();
+          const catches: Catch[] = [];
           while (this.isKw("catch")) {
             this.next();
-            while (!this.isPunct("{") && !this.atEnd()) this.next();
-            this.block();
+            const group = [this.catchClause()];
+            while (this.eat(",")) group.push(this.catchClause());
+            const block = this.block();
+            for (const c of group) catches.push({ ...c, body: block });
           }
-          return { k: "if", conds: [{ k: "expr", e: { k: "bool", v: true, pos: tok.pos } }], then: body, else: null, pos: tok.pos };
+          return { k: "do", body, catches, pos: tok.pos };
         }
+        case "throw":
+          this.next();
+          return { k: "throw", e: this.expr(), pos: tok.pos };
         case "defer":
           this.next();
-          this.block();
-          return { k: "expr", e: { k: "nil", pos: tok.pos }, pos: tok.pos };
+          return { k: "defer", body: this.block(), pos: tok.pos };
         case "func": {
           const m = this.method(false);
           return {
             k: "decl",
             names: [m.name],
-            init: { k: "closure", params: m.params.map((p) => p.name), body: m.body, pos: m.pos },
+            init: null,
             type: null,
             pos: m.pos,
+            fn: m,
           };
         }
       }
@@ -864,6 +991,30 @@ class Parser {
       return { k: "assign", target: e, op, value, pos: tok.pos };
     }
     return { k: "expr", e, pos: tok.pos, end: this.t[this.i - 1]?.end ?? tok.end, file: this.fileId };
+  }
+
+  private catchClause(): Catch {
+    const out: Catch = { name: null, type: null, pattern: null, body: [] };
+    if (this.isPunct("{")) return out;
+    if (this.isKw("is")) {
+      this.next();
+      out.type = this.castType();
+      return out;
+    }
+    const bound = this.isKw("let") || this.isKw("var");
+    if (bound) this.next();
+    if (bound && this.kindIs("id") && ["as", "{", "where"].includes(this.peek().value)) {
+      out.name = this.ident();
+      if (this.isKw("as")) {
+        this.next();
+        out.type = this.castType();
+      }
+    } else out.pattern = this.expr(true);
+    if (this.isKw("where")) {
+      this.next();
+      this.expr(true);
+    }
+    return out;
   }
 
   private switchStmt(): Stmt {
@@ -913,15 +1064,24 @@ class Parser {
     do {
       if (this.isKw("let") || this.isKw("var")) {
         this.next();
-        let name = "_";
-        if (this.isPunct("(")) this.skipBalanced("(", ")");
-        else name = this.ident();
+        if (this.isPunct("(")) {
+          const at = this.tok.pos;
+          const parts = this.primary(true);
+          this.expect("=");
+          out.push({ k: "case", pattern: { k: "call", callee: { k: "member", base: null, name: "some", pos: at }, args: [{ label: null, value: parts }], trailing: [], pos: at }, e: this.expr(true) });
+          continue;
+        }
+        const name = this.ident();
         if (this.eat(":")) this.typeText((t) => t.value === "=" || t.value === "," || t.value === "{");
         const e: Expr = this.eat("=") ? this.expr(true) : { k: "id", name, pos: this.tok.pos };
         out.push({ k: "let", name, e });
       } else if (this.isKw("case")) {
         this.next();
-        const pattern = this.expr(true);
+        const bound = this.isKw("let") || this.isKw("var");
+        if (bound) this.next();
+        const some = bound && this.kindIs("id") && this.peek().value === "?" ? this.tok : null;
+        const named = this.expr(true);
+        const pattern: Expr = some ? { k: "call", callee: { k: "member", base: null, name: "some", pos: some.pos }, args: [{ label: null, value: named }], trailing: [], pos: some.pos } : named;
         this.expect("=");
         out.push({ k: "case", pattern, e: this.expr(true) });
       } else out.push({ k: "expr", e: this.expr(true) });
@@ -961,7 +1121,7 @@ class Parser {
       if (tok.kind !== "op") break;
       const prec = BINARY[tok.value];
       if (prec === undefined || prec < min) break;
-      if (tok.nl && tok.value !== "&&" && tok.value !== "||" && tok.value !== "??" && tok.value !== "+") break;
+      if (tok.nl && !this.peek().space && !this.peek().nl) break;
       this.next();
       if (tok.value === "..." && (this.isPunct(")") || this.isPunct("]") || this.isPunct(",") || this.isPunct(":") || this.isPunct("{") || this.atEnd() || this.tok.nl)) {
         left = { k: "bin", op: "...", l: left, r: { k: "num", v: Infinity, float: false, pos: tok.pos }, pos: tok.pos };
@@ -989,6 +1149,15 @@ class Parser {
       }
     }
     this.i = save;
+  }
+
+  private functionType(): boolean {
+    let i = 0;
+    while (["async", "throws"].includes(this.peek(i).value)) i++;
+    if (this.peek(i).value !== "->") return false;
+    for (; i >= 0; i--) this.next();
+    this.castType();
+    return true;
   }
 
   private castType(): string {
@@ -1033,8 +1202,11 @@ class Parser {
     }
     if (this.isKw("try") || this.isKw("await")) {
       this.next();
-      if (this.is("?") || this.is("!")) this.next();
-      return this.unary(noTrailing);
+      const soft = tok.value === "try" && this.is("?");
+      const force = tok.value === "try" && this.is("!");
+      if (soft || force) this.next();
+      const e = this.unary(noTrailing);
+      return soft || force ? { k: "try", force, e, pos: tok.pos } : e;
     }
     return this.postfix(this.primary(noTrailing), noTrailing);
   }
@@ -1058,6 +1230,10 @@ class Parser {
         return this.stringExpr(tok);
       case "pound": {
         this.next();
+        if (tok.value === "Predicate") {
+          if (this.tok.value === "<") this.skipBalanced("<", ">");
+          if (this.isPunct("{")) return this.closure();
+        }
         if (this.isPunct("(")) this.skipBalanced("(", ")");
         return { k: "nil", pos: tok.pos };
       }
@@ -1072,7 +1248,11 @@ class Parser {
         }
         if (tok.value === "if" || tok.value === "switch") return this.ifExpr();
         this.next();
-        if (/^[A-Z]/.test(tok.value) && this.tok.value === "<" && !this.tok.space) this.skipGenericArgs();
+        if (/^[A-Z]/.test(tok.value) && this.tok.value === "<" && !this.tok.space) {
+          const inner = this.peek();
+          this.skipGenericArgs();
+          if (tok.value === "FetchDescriptor" || tok.value === "Query") return { k: "id", name: tok.value, pos: tok.pos, of: inner.value };
+        }
         return { k: "id", name: tok.value, pos: tok.pos };
       }
       case "punct": {
@@ -1083,6 +1263,7 @@ class Parser {
         }
         if (tok.value === "(") {
           const args = this.args();
+          if (this.functionType()) return { k: "id", name: "Any", pos: tok.pos };
           if (args.length === 1 && args[0].label === null) return args[0].value;
           return { k: "tuple", items: args, pos: tok.pos };
         }
@@ -1105,7 +1286,10 @@ class Parser {
       this.next();
       return { k: "id", name: tok.value, pos: tok.pos };
     }
-    void noTrailing;
+    if (tok.kind === "attr") {
+      this.next();
+      return this.primary(noTrailing);
+    }
     throw new SyntaxError(tok.kind === "eof" ? "Unexpected end of file" : `Unexpected '${tok.value}'`, tok.pos);
   }
 
@@ -1225,7 +1409,9 @@ class Parser {
         this.next();
       }
       if (this.isKw("let") || this.isKw("var")) this.next();
-      out.push({ label, value: this.expr() });
+      const ref = this.is("&", "op");
+      const value = this.expr();
+      out.push(ref ? { label, value, ref } : { label, value });
       if (!this.eat(",")) break;
     }
     this.expect(")");
@@ -1243,7 +1429,12 @@ class Parser {
         continue;
       }
       if (tok.kind === "punct" && tok.value === "(" && !tok.nl) {
+        if ((e.k === "id" || e.k === "member") && this.compoundName()) {
+          this.skipBalanced("(", ")");
+          continue;
+        }
         const args = this.args();
+        if (e.k === "id" && e.of) args.push({ label: "__of", value: { k: "str", parts: [e.of], pos: e.pos } });
         e = { k: "call", callee: e, args, trailing: [], pos: e.pos };
         e = this.trailing(e, noTrailing);
         continue;

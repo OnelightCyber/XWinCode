@@ -1,0 +1,153 @@
+.section {
+  position: relative;
+  padding-block: clamp(140px, 16vw, 240px) clamp(64px, 7vw, 100px);
+  overflow: clip;
+  isolation: isolate;
+}
+
+.sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 72%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 72%, transparent);
+}
+
+.sky img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 40%;
+}
+
+.sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, rgb(9 9 11 / 0.62), rgb(9 9 11 / 0.5));
+}
+
+.grid {
+  display: grid;
+  gap: 40px 64px;
+}
+
+@media (min-width: 1000px) {
+  .grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    align-items: start;
+  }
+}
+
+.intro h2 {
+  font-size: clamp(2.4rem, 1.4rem + 3.2vw, 4.4rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+
+.intro > p {
+  max-width: 28rem;
+  margin-top: 20px;
+  color: rgb(244 244 246 / 0.76);
+  font-size: var(--text-lede);
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+
+@media (min-width: 1000px) {
+  .intro {
+    position: sticky;
+    top: calc(var(--nav-height) + 40px);
+  }
+}
+
+.people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+  margin-top: clamp(28px, 3.5vw, 40px);
+}
+
+.places {
+  margin: 0;
+  padding: 0;
+  border-top: 0.5px solid rgb(255 255 255 / 0.16);
+  list-style: none;
+}
+
+.places li {
+  border-bottom: 0.5px solid rgb(255 255 255 / 0.16);
+}
+
+.place {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 18px;
+  grid-template-areas:
+    "mark name go"
+    ". note go";
+  align-items: center;
+  gap: 4px 18px;
+  margin-inline: -16px;
+  padding: 22px 16px;
+  border-radius: var(--radius-row);
+  transition: background-color 200ms var(--ease-out);
+}
+
+@media (min-width: 640px) {
+  .place {
+    grid-template-columns: 22px 9.5rem minmax(0, 1fr) 18px;
+    grid-template-areas: "mark name note go";
+    padding-block: 26px;
+  }
+}
+
+.place:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.place svg:first-child {
+  grid-area: mark;
+  width: 20px;
+  height: 20px;
+  fill: var(--color-text);
+}
+
+.place b {
+  grid-area: name;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.place span {
+  grid-area: note;
+  color: rgb(244 244 246 / 0.74);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.go {
+  grid-area: go;
+  color: var(--color-faint);
+  transition:
+    color 200ms var(--ease-out),
+    transform 260ms var(--ease-out);
+}
+
+.place:hover .go {
+  color: var(--color-text);
+  transform: translate(2px, -2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place,
+.go {
+    transition: none;
+  }
+}

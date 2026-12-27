@@ -297,6 +297,18 @@ enum RichText {
 enum Motion {
     static func animation(_ value: JSONValue?) -> Animation {
         guard let spec = value?.object else { return .default }
+        var curve = base(spec)
+        let reverse = spec["reverse"]?.bool ?? true
+        if let times = spec["repeat"]?.number {
+            curve = times < 0 ? curve.repeatForever(autoreverses: reverse) : curve.repeatCount(Int(min(max(times, 1), 10_000)), autoreverses: reverse)
+        }
+        if let delay = spec["delay"]?.number, delay > 0 {
+            curve = curve.delay(min(delay, 60))
+        }
+        return curve
+    }
+
+    private static func base(_ spec: [String: JSONValue]) -> Animation {
         let duration = spec["duration"]?.number.map { min(max($0, 0.01), 10) }
         let bounce = spec["bounce"]?.number.map { min(max($0, -1), 1) } ?? 0
         switch spec["kind"]?.string {
@@ -328,6 +340,62 @@ enum Motion {
         case "identity": return .identity
         default: return .opacity
         }
+    }
+}
+
+@MainActor
+enum SymbolMotion {
+    static func content(_ kind: String?, _ view: AnyView) -> AnyView {
+        switch kind {
+        case "numericText": return AnyView(view.contentTransition(.numericText()))
+        case "interpolate": return AnyView(view.contentTransition(.interpolate))
+        case "symbolEffect", "replace": return AnyView(view.contentTransition(.symbolEffect(.replace)))
+        default: return AnyView(view.contentTransition(.opacity))
+        }
+    }
+
+    static func apply(_ mod: Mod, to view: AnyView) -> AnyView {
+        let on = mod.fields["on"]?.bool == true
+        let down = mod.fields["down"]?.bool == true
+        let key = mod.string("key")
+        var options = SymbolEffectOptions.default
+        if let times = mod.number("repeat") {
+            options = times < 0 ? .repeating : .repeat(Int(min(max(times, 1), 1000)))
+        }
+        switch mod.string("effect") {
+        case "bounce":
+            let effect: BounceSymbolEffect = down ? .bounce.down : .bounce
+            if let key { return AnyView(view.symbolEffect(effect, options: options, value: key)) }
+            if #available(iOS 18.0, *) { return AnyView(view.symbolEffect(effect, options: options, isActive: on)) }
+        case "pulse":
+            if let key { return AnyView(view.symbolEffect(.pulse, options: options, value: key)) }
+            return AnyView(view.symbolEffect(.pulse, options: options, isActive: on))
+        case "variableColor":
+            if let key { return AnyView(view.symbolEffect(.variableColor, options: options, value: key)) }
+            return AnyView(view.symbolEffect(.variableColor, options: options, isActive: on))
+        case "scale":
+            let effect: ScaleSymbolEffect = down ? .scale.down : .scale.up
+            return AnyView(view.symbolEffect(effect, options: options, isActive: on))
+        case "appear":
+            return AnyView(view.symbolEffect(.appear, options: options, isActive: on))
+        case "disappear":
+            return AnyView(view.symbolEffect(.disappear, options: options, isActive: on))
+        case "wiggle":
+            guard #available(iOS 18.0, *) else { return view }
+            if let key { return AnyView(view.symbolEffect(.wiggle, options: options, value: key)) }
+            return AnyView(view.symbolEffect(.wiggle, options: options, isActive: on))
+        case "rotate":
+            guard #available(iOS 18.0, *) else { return view }
+            if let key { return AnyView(view.symbolEffect(.rotate, options: options, value: key)) }
+            return AnyView(view.symbolEffect(.rotate, options: options, isActive: on))
+        case "breathe":
+            guard #available(iOS 18.0, *) else { return view }
+            if let key { return AnyView(view.symbolEffect(.breathe, options: options, value: key)) }
+            return AnyView(view.symbolEffect(.breathe, options: options, isActive: on))
+        default:
+            break
+        }
+        return view
     }
 }
 

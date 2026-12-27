@@ -1,0 +1,89 @@
+.sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--color-ground);
+}
+
+.sky[data-flat] {
+  background: var(--color-ground) var(--large-jpg) 50% 66% / cover no-repeat;
+  background-image: image-set(var(--large) type("image/avif"), var(--large-jpg) type("image/jpeg"));
+  animation: arrive 1.2s var(--ease-out) backwards;
+}
+
+@media (max-width: 899px) {
+  .sky[data-flat] {
+    background-image: image-set(var(--small) type("image/avif"), var(--small-jpg) type("image/jpeg"));
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.still,
+.veil {
+  display: none;
+}
+
+@property --exit {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@media (pointer: coarse), (hover: none), (max-width: 720px) {
+  .canvas {
+    display: none;
+  }
+
+  .still {
+    position: absolute;
+    inset: 0;
+    display: block;
+    background: var(--small-jpg) 50% 66% / cover no-repeat;
+    background-image: image-set(var(--small) type("image/avif"), var(--small-jpg) type("image/jpeg"));
+    transform: scale(1.07);
+    transform-origin: 50% 66%;
+  }
+
+  .veil {
+    position: absolute;
+    inset: 0 0 auto;
+    display: block;
+    height: 300%;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      transparent 33.3%,
+      rgb(9 9 11 / 0.2) 35.5%,
+      rgb(9 9 11 / 0.55) 39.5%,
+      rgb(9 9 11 / 0.9) 44%,
+      var(--color-ground) 46.7%
+    );
+    pointer-events: none;
+    translate: 0 calc(-46.667% * clamp(0, (var(--exit) - 0.08) / 0.82, 1));
+    will-change: translate;
+  }
+}
+
+@media (min-width: 721px) and ((pointer: coarse) or (hover: none)) {
+  .still {
+    background-image: image-set(var(--large) type("image/avif"), var(--large-jpg) type("image/jpeg"));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and ((pointer: coarse) or (hover: none) or (max-width: 720px)) {
+  .still {
+    animation: arrive 1.1s var(--ease-out) backwards;
+  }
+}

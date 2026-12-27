@@ -81,12 +81,77 @@ fn swift_text(s: &str) -> String {
     s.replace('"', "'")
 }
 
+fn filled(text: &str, words: &[(&str, String)]) -> String {
+    words.iter().fold(text.replace("\r\n", "\n"), |out, (key, value)| out.replace(&format!("%{key}%"), &swift_text(value)))
+}
+
+fn sources(template: &str) -> Vec<(&'static str, String)> {
+    match template {
+        "iosTabs" => {
+            let words = [
+                ("home", t!("tpl.tabs.home")),
+                ("search", t!("tpl.tabs.search")),
+                ("settings", t!("tpl.tabs.settings")),
+                ("theme", t!("tpl.tabs.theme")),
+                ("system", t!("tpl.tabs.system")),
+                ("light", t!("as.light")),
+                ("dark", t!("as.dark")),
+                ("notifications", t!("tpl.tabs.notifications")),
+                ("version", t!("tpl.tabs.version")),
+            ];
+            vec![
+                ("ContentView.swift", filled(include_str!("../templates/tabs/ContentView.swift"), &words)),
+                ("HomeView.swift", filled(include_str!("../templates/tabs/HomeView.swift"), &words)),
+                ("Place.swift", filled(include_str!("../templates/tabs/Place.swift"), &words)),
+                ("SearchView.swift", filled(include_str!("../templates/tabs/SearchView.swift"), &words)),
+                ("SettingsView.swift", filled(include_str!("../templates/tabs/SettingsView.swift"), &words)),
+            ]
+        }
+        "iosData" => {
+            let words = [
+                ("title", t!("tpl.data.title")),
+                ("add", t!("tpl.data.new")),
+                ("new", t!("tpl.data.new")),
+                ("empty", t!("tpl.data.empty")),
+                ("emptyHint", t!("tpl.data.emptyHint")),
+                ("pin", t!("tpl.data.pin")),
+                ("noteTitle", t!("tpl.data.noteTitle")),
+                ("noteText", t!("tpl.data.noteText")),
+            ];
+            vec![
+                ("ContentView.swift", filled(include_str!("../templates/data/ContentView.swift"), &words)),
+                ("Note.swift", filled(include_str!("../templates/data/Note.swift"), &words)),
+                ("NoteEditor.swift", filled(include_str!("../templates/data/NoteEditor.swift"), &words)),
+            ]
+        }
+        _ => {
+            let words = [("title", t!("tpl.api.title")), ("search", t!("tpl.api.search")), ("error", t!("tpl.api.error")), ("retry", t!("tpl.api.retry"))];
+            vec![
+                ("Album.swift", filled(include_str!("../templates/api/Album.swift"), &words)),
+                ("AlbumStore.swift", filled(include_str!("../templates/api/AlbumStore.swift"), &words)),
+                ("ContentView.swift", filled(include_str!("../templates/api/ContentView.swift"), &words)),
+            ]
+        }
+    }
+}
+
 fn template_files(template: &str, name: &str, org: &str) -> Result<Vec<(String, String)>, String> {
     let module = name.replace('-', "_");
     let library_comment = t!("tpl.ios.libraryComment");
     let gitignore = GITIGNORE.to_string();
 
     let files = match template {
+        "iosTabs" | "iosData" | "iosApi" => {
+            let mut files = template_files("iosApp", name, org)?;
+            files.pop();
+            if template == "iosData" {
+                for (_, text) in files.iter_mut().filter(|(path, _)| path.ends_with("App.swift")) {
+                    *text = text.replace("import SwiftUI", "import SwiftData\nimport SwiftUI").replace("            ContentView()\n        }", "            ContentView()\n        }\n        .modelContainer(for: Note.self)");
+                }
+            }
+            files.extend(sources(template).into_iter().map(|(file, text)| (format!("Sources/{module}/{file}"), text)));
+            files
+        }
         "iosApp" => vec![
             (
                 "Package.swift".to_string(),
@@ -291,7 +356,7 @@ fn remember(app: &AppHandle, info: &ProjectInfo) {
             path: info.root.clone(),
             name: info.name.clone(),
             kind: info.kind.as_str().into(),
-            opened_at: chrono::Local::now().to_rfc3339(),
+            opened_at: crate::clock::rfc3339(std::time::SystemTime::now()),
         },
     );
 }
@@ -365,8 +430,29 @@ mod tests {
 
     #[test]
     fn templates_exist() {
-        for t in ["iosApp", "executable", "library"] {
-            assert!(!template_files(t, "Demo-App", "com.test").unwrap().is_empty());
+        for t in ["iosApp", "iosTabs", "iosData", "iosApi", "executable", "library"] {
+            let files = template_files(t, "Demo-App", "com.test").unwrap();
+            assert!(!files.is_empty());
+            for (path, text) in &files {
+                assert!(!path.ends_with(".swift") || !text.contains('%'), "{t} {path}");
+            }
+            if t.starts_with("ios") {
+                assert_eq!(files.iter().filter(|(p, _)| p.ends_with("ContentView.swift")).count(), 1);
+                assert_eq!(files.iter().any(|(_, text)| text.contains(".modelContainer(for: Note.self)\n    }")), t == "iosData");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn write_templates() {
+        let out = PathBuf::from(std::env::var("TEMPLATES_OUT").unwrap());
+        for (t, name) in [("iosTabs", "TabsDemo"), ("iosData", "DataDemo"), ("iosApi", "ApiDemo")] {
+            for (path, text) in template_files(t, name, "com.example").unwrap() {
+                let path = out.join(name).join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
         }
     }
 }

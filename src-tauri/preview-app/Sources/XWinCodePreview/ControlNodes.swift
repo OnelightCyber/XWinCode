@@ -63,20 +63,33 @@ struct ButtonNode: View {
     @Environment(\.previewEvents) private var events
 
     var body: some View {
-        Button(role: role) {
-            if let id = node.event {
-                events.send(id, "tap", .null)
+        if node.bool("menu") == true {
+            Menu {
+                MenuItems(nodes: node.children, depth: depth + 1)
+            } label: {
+                title
             }
-        } label: {
-            if node.label.isEmpty {
-                RichText.make(node.string("title") ?? "")
-            } else {
-                NodeList(nodes: node.label, depth: depth + 1)
+        } else {
+            Button(role: Self.role(node)) {
+                if let id = node.event {
+                    events.send(id, "tap", .null)
+                }
+            } label: {
+                title
             }
         }
     }
 
-    private var role: ButtonRole? {
+    @ViewBuilder
+    private var title: some View {
+        if node.label.isEmpty {
+            RichText.make(node.string("title") ?? "")
+        } else {
+            NodeList(nodes: node.label, depth: depth + 1)
+        }
+    }
+
+    static func role(_ node: ViewNode) -> ButtonRole? {
         switch node.string("role") {
         case "destructive": return .destructive
         case "cancel": return .cancel
@@ -88,16 +101,42 @@ struct ButtonNode: View {
 struct NavigationLinkNode: View {
     let node: ViewNode
     let depth: Int
+    @Environment(\.previewEvents) private var events
+    @Environment(\.previewInList) private var inList
 
     var body: some View {
-        NavigationLink {
-            NodeList(nodes: node.children, depth: depth + 1)
-        } label: {
-            if node.label.isEmpty {
-                RichText.make(node.string("title") ?? "")
-            } else {
-                NodeList(nodes: node.label, depth: depth + 1)
+        if inList {
+            Button(action: open) {
+                HStack {
+                    HStack {
+                        title
+                    }
+                    .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
             }
+            .tint(.primary)
+        } else {
+            Button(action: open) {
+                title
+            }
+        }
+    }
+
+    private func open() {
+        if let id = node.event { events.send(id, "tap", .null) }
+    }
+
+    @ViewBuilder
+    private var title: some View {
+        if node.label.isEmpty {
+            RichText.make(node.string("title") ?? "")
+        } else {
+            NodeList(nodes: node.label, depth: depth + 1)
         }
     }
 }
@@ -230,6 +269,10 @@ struct TextInputNode: View {
         Group {
             if secure {
                 SecureField(placeholder, text: binding)
+            } else if node.bool("editor") == true {
+                TextEditor(text: binding)
+            } else if node.bool("vertical") == true {
+                TextField(placeholder, text: binding, axis: .vertical)
             } else {
                 TextField(placeholder, text: binding)
             }

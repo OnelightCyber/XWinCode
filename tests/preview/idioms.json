@@ -472,5 +472,2251 @@
       "nested-never",
       "member-other"
     ]
+  },
+  "U01_Sheet": {
+    "expect": [
+      "closed-0"
+    ],
+    "absent": [
+      "card-Apple"
+    ]
+  },
+  "U01_Sheet@open": {
+    "tap": [
+      "open-sheet",
+      "bump-0"
+    ],
+    "expect": [
+      "card-Apple",
+      "presented-yes",
+      "bump-1"
+    ],
+    "json": [
+      "\"kind\":\"sheet\"",
+      "\"detents\":[\"medium\",200,{\"fraction\":0.8}]",
+      "\"grabber\":true",
+      "\"radius\":30"
+    ]
+  },
+  "U01_Sheet@close": {
+    "tap": [
+      "open-sheet",
+      "close-card"
+    ],
+    "expect": [
+      "closed-1"
+    ],
+    "absent": [
+      "card-Apple"
+    ]
+  },
+  "U01_Sheet@swipe": {
+    "tap": [
+      "open-sheet",
+      "bump-0",
+      {
+        "mod": "present"
+      },
+      "open-sheet"
+    ],
+    "expect": [
+      "closed-1",
+      "bump-0"
+    ]
+  },
+  "U02_SheetItem": {
+    "tap": [
+      "pick-Banana"
+    ],
+    "expect": [
+      "card-Banana"
+    ],
+    "json": [
+      "\"kind\":\"cover\""
+    ]
+  },
+  "U02_SheetItem@close": {
+    "tap": [
+      "pick-Banana",
+      "close-card"
+    ],
+    "absent": [
+      "card-Banana"
+    ],
+    "expect": [
+      "pick-Banana"
+    ]
+  },
+  "U03_Alert": {
+    "tap": [
+      "ask"
+    ],
+    "expect": [
+      "Delete fruit?",
+      "about-Banana",
+      "Remove",
+      "Keep"
+    ],
+    "json": [
+      "\"kind\":\"alert\""
+    ]
+  },
+  "U03_Alert@run": {
+    "tap": [
+      "ask",
+      "Remove"
+    ],
+    "expect": [
+      "log-removed Banana"
+    ],
+    "absent": [
+      "Delete fruit?"
+    ]
+  },
+  "U04_OldAlert": {
+    "tap": [
+      "ask"
+    ],
+    "expect": [
+      "Old title",
+      "old message",
+      "Wipe",
+      "Cancel"
+    ]
+  },
+  "U04_OldAlert@run": {
+    "tap": [
+      "ask",
+      "Wipe"
+    ],
+    "expect": [
+      "log-wiped"
+    ],
+    "absent": [
+      "Old title"
+    ]
+  },
+  "U05_Dialog": {
+    "tap": [
+      "share"
+    ],
+    "expect": [
+      "Share with",
+      "Mail"
+    ],
+    "json": [
+      "\"kind\":\"dialog\""
+    ]
+  },
+  "U05_Dialog@error": {
+    "tap": [
+      "share",
+      "Fail"
+    ],
+    "expect": [
+      "disk-full",
+      "Fine"
+    ],
+    "absent": [
+      "Share with"
+    ]
+  },
+  "U06_Navigation": {
+    "tap": [
+      "row-Banana",
+      "bump-0"
+    ],
+    "expect": [
+      "card-Banana",
+      "page-Banana",
+      "bump-1",
+      "depth-1"
+    ],
+    "types": [
+      "Page"
+    ]
+  },
+  "U06_Navigation@back": {
+    "tap": [
+      "row-Banana",
+      {
+        "back": true
+      }
+    ],
+    "expect": [
+      "depth-0"
+    ],
+    "absent": [
+      "card-Banana"
+    ]
+  },
+  "U06_Navigation@dismiss": {
+    "tap": [
+      "row-Banana",
+      "close-card"
+    ],
+    "expect": [
+      "depth-0"
+    ],
+    "absent": [
+      "card-Banana"
+    ]
+  },
+  "U06_Navigation@jump": {
+    "tap": [
+      "jump"
+    ],
+    "expect": [
+      "depth-2",
+      "page-Apple",
+      "page-Cherry"
+    ]
+  },
+  "U07_LinkDestination": {
+    "tap": [
+      "open-counter",
+      "add",
+      "add"
+    ],
+    "expect": [
+      "inside-2"
+    ]
+  },
+  "U07_LinkDestination@deep": {
+    "tap": [
+      "open-counter",
+      "go-deeper"
+    ],
+    "expect": [
+      "inside-0",
+      "deepest"
+    ]
+  },
+  "U07_LinkDestination@bound": {
+    "tap": [
+      "program"
+    ],
+    "expect": [
+      "programmatic"
+    ]
+  },
+  "U08_EditableList": {
+    "expect": [
+      "item-Apple",
+      "Edit",
+      "Pin",
+      "Copy",
+      "Delete"
+    ],
+    "json": [
+      "\"m\":\"swipe\"",
+      "\"m\":\"move\"",
+      "\"m\":\"menu\"",
+      "\"m\":\"refresh\""
+    ]
+  },
+  "U08_EditableList@delete": {
+    "tap": [
+      "Delete"
+    ],
+    "expect": [
+      "item-Banana",
+      "item-Cherry"
+    ],
+    "absent": [
+      "item-Apple"
+    ]
+  },
+  "U08_EditableList@move": {
+    "tap": [
+      {
+        "mod": "move",
+        "text": "item-Apple",
+        "value": 3
+      },
+      "Delete"
+    ],
+    "expect": [
+      "item-Cherry",
+      "item-Apple"
+    ],
+    "absent": [
+      "item-Banana"
+    ]
+  },
+  "U08_EditableList@menu": {
+    "tap": [
+      "Copy"
+    ],
+    "expect": [
+      "log-copied Apple"
+    ]
+  },
+  "U08_EditableList@refresh": {
+    "tap": [
+      {
+        "mod": "refresh"
+      }
+    ],
+    "expect": [
+      "log-refreshed"
+    ]
+  },
+  "U08_EditableList@edit": {
+    "tap": [
+      "Edit"
+    ],
+    "expect": [
+      "Done"
+    ],
+    "json": [
+      "\"editing\":true"
+    ]
+  },
+  "U09_Gestures": {
+    "tap": [
+      {
+        "mod": "gesture",
+        "kind": "drag",
+        "values": [
+          {
+            "phase": "began",
+            "x": 5,
+            "y": 5,
+            "startX": 5,
+            "startY": 5,
+            "vx": 0,
+            "vy": 0,
+            "scale": 1,
+            "angle": 0
+          },
+          {
+            "phase": "changed",
+            "x": 25,
+            "y": 15,
+            "startX": 5,
+            "startY": 5,
+            "vx": 0,
+            "vy": 0,
+            "scale": 1,
+            "angle": 0
+          }
+        ]
+      }
+    ],
+    "expect": [
+      "offset 0,0 live 20"
+    ]
+  },
+  "U09_Gestures@end": {
+    "tap": [
+      {
+        "mod": "gesture",
+        "kind": "drag",
+        "values": [
+          {
+            "phase": "began",
+            "x": 5,
+            "y": 5,
+            "startX": 5,
+            "startY": 5,
+            "vx": 0,
+            "vy": 0,
+            "scale": 1,
+            "angle": 0
+          },
+          {
+            "phase": "changed",
+            "x": 25,
+            "y": 15,
+            "startX": 5,
+            "startY": 5,
+            "vx": 0,
+            "vy": 0,
+            "scale": 1,
+            "angle": 0
+          },
+          {
+            "phase": "ended",
+            "x": 25,
+            "y": 15,
+            "startX": 5,
+            "startY": 5,
+            "vx": 0,
+            "vy": 0,
+            "scale": 1,
+            "angle": 0
+          }
+        ]
+      }
+    ],
+    "expect": [
+      "offset 20,10 live 0"
+    ]
+  },
+  "U09_Gestures@hold": {
+    "tap": [
+      {
+        "mod": "gesture",
+        "kind": "longPress",
+        "value": {
+          "phase": "changed",
+          "x": 5,
+          "y": 5,
+          "startX": 5,
+          "startY": 5,
+          "vx": 0,
+          "vy": 0,
+          "scale": 1,
+          "angle": 0
+        }
+      },
+      {
+        "mod": "gesture",
+        "kind": "magnify",
+        "value": {
+          "phase": "changed",
+          "x": 5,
+          "y": 5,
+          "startX": 5,
+          "startY": 5,
+          "vx": 0,
+          "vy": 0,
+          "scale": 2.5,
+          "angle": 0
+        }
+      }
+    ],
+    "expect": [
+      "held-yes",
+      "zoom 2.5"
+    ]
+  },
+  "U10_TabSelection": {
+    "tap": [
+      "go-search"
+    ],
+    "json": [
+      "\"selected\":1"
+    ]
+  },
+  "U10_TabSelection@bar": {
+    "tap": [
+      {
+        "node": "TabView",
+        "value": 1
+      }
+    ],
+    "json": [
+      "\"selected\":1"
+    ]
+  },
+  "U11_SplitSelection": {
+    "tap": [
+      {
+        "mod": "select",
+        "text": "side-Cherry"
+      }
+    ],
+    "expect": [
+      "detail-Cherry"
+    ],
+    "types": [
+      "Page"
+    ]
+  },
+  "U11_SplitSelection@wide": {
+    "wide": true,
+    "tap": [
+      {
+        "mod": "select",
+        "text": "side-Cherry"
+      }
+    ],
+    "expect": [
+      "detail-Cherry",
+      "side-Apple"
+    ],
+    "types": [
+      "SplitView"
+    ]
+  },
+  "U12_Search": {
+    "tap": [
+      {
+        "mod": "search",
+        "value": "an"
+      }
+    ],
+    "expect": [
+      "hit-Banana"
+    ],
+    "absent": [
+      "hit-Apple",
+      "hit-Cherry"
+    ]
+  },
+  "U13_Menu": {
+    "expect": [
+      "Options",
+      "By date",
+      "More",
+      "By size"
+    ],
+    "json": [
+      "\"menu\":true"
+    ]
+  },
+  "U13_Menu@pick": {
+    "tap": [
+      "By size"
+    ],
+    "expect": [
+      "sort-size"
+    ]
+  },
+  "U14_RowIdentity": {
+    "tap": [
+      "Banana-0",
+      "Banana-1",
+      "drop-first"
+    ],
+    "expect": [
+      "Banana-2",
+      "Cherry-0"
+    ],
+    "absent": [
+      "Apple"
+    ]
+  },
+  "V01_Load": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "expect": [
+      "loading",
+      "message-idle",
+      "tries-1"
+    ],
+    "absent": [
+      "Fig"
+    ]
+  },
+  "V01_Load@done": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "tap": [
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "message-loaded-2",
+      "tries-1",
+      "Fig-4.50-Nice-2-none",
+      "Date-9.00-Tozeur-0-sweet",
+      "Date-is-dried",
+      "Fig-is-fresh",
+      "year-2026"
+    ],
+    "absent": [
+      "loading"
+    ]
+  },
+  "V01_Load@offline": {
+    "expect": [
+      "message-other: The Internet connection appears to be offline."
+    ],
+    "absent": [
+      "loading"
+    ]
+  },
+  "V02_Failure@missing": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "tap": [
+      "missing",
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "message-shop closed 404"
+    ]
+  },
+  "V02_Failure@offline": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "tap": [
+      "offline",
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "message-other: The Internet connection appears to be offline."
+    ]
+  },
+  "V02_Failure@broken": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "tap": [
+      "broken",
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "message-other: The data couldn’t be read because it isn’t in the correct format."
+    ],
+    "problems": [
+      "JSON: expected Int but found a string at [0].id"
+    ]
+  },
+  "V03_Sleep": {
+    "live": true,
+    "expect": [
+      "step-first",
+      "left-3"
+    ]
+  },
+  "V03_Sleep@1s": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 1000
+      }
+    ],
+    "expect": [
+      "step-second",
+      "left-3"
+    ]
+  },
+  "V03_Sleep@3s": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 1000
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "wait": 1000
+      }
+    ],
+    "expect": [
+      "step-third",
+      "left-1"
+    ]
+  },
+  "V03_Sleep@end": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 9000
+      }
+    ],
+    "expect": [
+      "step-done",
+      "left-0"
+    ]
+  },
+  "V03_Sleep@still": {
+    "expect": [
+      "step-done",
+      "left-0"
+    ]
+  },
+  "V04_Timer": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 1000
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "wait": 1000
+      }
+    ],
+    "expect": [
+      "seconds-3",
+      "late-arrived"
+    ]
+  },
+  "V05_Generic": {
+    "live": true,
+    "net": {
+      "https://api.example.com/produce": {
+        "json": [
+          {
+            "id": 1,
+            "name": "Fig",
+            "price_kg": 4.5,
+            "shelf": "fresh",
+            "picked": "2026-03-02T10:00:00Z",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "origin": {
+              "city": "Nice"
+            }
+          },
+          {
+            "id": 2,
+            "name": "Date",
+            "price_kg": 9,
+            "shelf": "dry",
+            "picked": null,
+            "tags": [],
+            "origin": {
+              "city": "Tozeur"
+            },
+            "note": "sweet"
+          }
+        ]
+      },
+      "https://api.example.com/gone": {
+        "status": 404,
+        "text": "gone"
+      },
+      "https://api.example.com/broken": {
+        "json": [
+          {
+            "id": "x"
+          }
+        ]
+      },
+      "https://api.example.com/users?page=1": {
+        "json": [
+          {
+            "id": 1,
+            "first_name": "Ada",
+            "is_active": true
+          },
+          {
+            "id": 2,
+            "first_name": "Linus",
+            "is_active": false
+          }
+        ]
+      },
+      "https://api.example.com/me": {
+        "json": {
+          "id": 7,
+          "first_name": "Grace",
+          "is_active": true
+        }
+      }
+    },
+    "tap": [
+      {
+        "wait": 10
+      },
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "user-Ada-on",
+      "user-Linus-off",
+      "one-Grace"
+    ]
+  },
+  "V06_Bundle": {
+    "live": true,
+    "files": {
+      "landmarks.json": [
+        {
+          "id": 1,
+          "name": "Tower",
+          "isFavorite": true
+        },
+        {
+          "id": 2,
+          "name": "Bridge",
+          "isFavorite": false
+        }
+      ]
+    },
+    "tap": [
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "mark-Tower-star",
+      "mark-Bridge-plain"
+    ]
+  },
+  "V07_TaskID": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 1000
+      }
+    ],
+    "expect": [
+      "result-found-a"
+    ]
+  },
+  "V07_TaskID@change": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 500
+      },
+      "type-b",
+      {
+        "wait": 700
+      }
+    ],
+    "expect": [
+      "result-none"
+    ]
+  },
+  "V07_TaskID@changed": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 500
+      },
+      "type-b",
+      {
+        "wait": 1100
+      }
+    ],
+    "expect": [
+      "result-found-b"
+    ]
+  },
+  "V07_TaskID@cancel": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 1000
+      },
+      "cancel-later",
+      {
+        "wait": 3000
+      }
+    ],
+    "expect": [
+      "result-found-a"
+    ]
+  },
+  "V08_Errors": {
+    "expect": [
+      "log-defer1,empty,defer2,closed7,defer3,ok3",
+      "soft-4-0"
+    ]
+  },
+  "V09_AsyncImage": {
+    "live": true,
+    "expect": [
+      "picture-loading",
+      "picture-empty"
+    ]
+  },
+  "V09_AsyncImage@done": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "picture-failed",
+      "remote:https://img.example.com/ok.png"
+    ],
+    "absent": [
+      "picture-loading",
+      "picture-empty"
+    ]
+  },
+  "V10_Defaults": {
+    "tap": [
+      "visit",
+      "visit",
+      "save"
+    ],
+    "expect": [
+      "badge-2",
+      "name-Ada"
+    ]
+  },
+  "V11_Groups": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 5000
+      }
+    ],
+    "expect": [
+      "pair-10+20",
+      "total-60"
+    ]
+  },
+  "V12_Encode": {
+    "expect": [
+      "{\"id\":4,\"isFavorite\":true,\"name\":\"Arch\"}",
+      "back-Arch"
+    ]
+  },
+  "V13_CustomDecode": {
+    "expect": [
+      "CONCERT-50-Hall",
+      "MATCH-9-Arena"
+    ]
+  },
+  "W01_Map": {
+    "expect": [
+      "custom-pin",
+      "center-none"
+    ],
+    "types": [
+      "Map",
+      "MapItem"
+    ],
+    "json": [
+      "\"title\":\"Louvre\"",
+      "\"system\":\"building.columns\"",
+      "\"kind\":\"line\"",
+      "\"kind\":\"circle\"",
+      "\"radius\":200",
+      "\"lat\":48.86"
+    ]
+  },
+  "W01_Map@move": {
+    "tap": [
+      {
+        "node": "Map",
+        "kind": "set",
+        "value": {
+          "lat": 10.04,
+          "lon": 20.04,
+          "dLat": 1,
+          "dLon": 1,
+          "width": 400,
+          "height": 800,
+          "user": true
+        }
+      }
+    ],
+    "expect": [
+      "center-10.0/20.0"
+    ],
+    "json": [
+      "\"lat\":10.04"
+    ]
+  },
+  "W02_OldMap": {
+    "tap": [
+      {
+        "node": "Map",
+        "kind": "set",
+        "value": {
+          "lat": 10.04,
+          "lon": 20.04,
+          "dLat": 1,
+          "dLon": 1,
+          "width": 400,
+          "height": 800,
+          "user": true
+        }
+      }
+    ],
+    "expect": [
+      "lat-10.04"
+    ],
+    "json": [
+      "\"kind\":\"marker\""
+    ]
+  },
+  "W03_MapPick": {
+    "expect": [
+      "picked-nothing"
+    ],
+    "types": [
+      "Map"
+    ]
+  },
+  "W03_MapPick@pick": {
+    "tap": [
+      {
+        "node": "MapItem"
+      }
+    ],
+    "expect": [
+      "picked-Louvre"
+    ],
+    "json": [
+      "\"selected\":true"
+    ]
+  },
+  "W04_Video": {
+    "expect": [
+      "is-paused"
+    ],
+    "json": [
+      "\"url\":\"https://media.example.com/clip.mp4\"",
+      "\"muted\":true",
+      "\"playing\":false"
+    ]
+  },
+  "W04_Video@play": {
+    "tap": [
+      "play",
+      "restart"
+    ],
+    "expect": [
+      "is-playing"
+    ],
+    "json": [
+      "\"playing\":true",
+      "\"jumps\":1"
+    ]
+  },
+  "W04_Video@pause": {
+    "tap": [
+      "play",
+      {
+        "node": "Video",
+        "kind": "set",
+        "value": {
+          "playing": false,
+          "position": 4
+        }
+      }
+    ],
+    "expect": [
+      "is-paused"
+    ],
+    "json": [
+      "\"position\":4"
+    ]
+  },
+  "W05_Web": {
+    "types": [
+      "Web"
+    ],
+    "json": [
+      "\"url\":\"https://swift.org\""
+    ]
+  },
+  "W05_Web@next": {
+    "tap": [
+      "docs"
+    ],
+    "json": [
+      "\"url\":\"https://docs.swift.org\""
+    ]
+  },
+  "W06_Table": {
+    "expect": [
+      "Zoe",
+      "Adam",
+      "first-Zoe"
+    ],
+    "absent": [
+      "age-31"
+    ],
+    "types": [
+      "Table",
+      "TableRow"
+    ],
+    "json": [
+      "\"compact\":true"
+    ]
+  },
+  "W06_Table@wide": {
+    "wide": true,
+    "expect": [
+      "Zoe",
+      "age-31"
+    ],
+    "json": [
+      "\"title\":\"Age\"",
+      "\"width\":120",
+      "\"sorted\":\"up\""
+    ]
+  },
+  "W06_Table@sort": {
+    "wide": true,
+    "tap": [
+      {
+        "node": "TableHead"
+      }
+    ],
+    "expect": [
+      "first-Adam"
+    ]
+  },
+  "W06_Table@select": {
+    "wide": true,
+    "tap": [
+      {
+        "node": "TableRow"
+      }
+    ],
+    "expect": [
+      "chosen-1"
+    ],
+    "json": [
+      "\"on\":true"
+    ]
+  },
+  "W07_TableRows": {
+    "wide": true,
+    "expect": [
+      "who-Zoe",
+      "who-Adam",
+      "44"
+    ]
+  },
+  "W08_Photos": {
+    "live": true,
+    "expect": [
+      "choose",
+      "no-photo",
+      "no-bytes"
+    ]
+  },
+  "W08_Photos@open": {
+    "live": true,
+    "tap": [
+      "choose"
+    ],
+    "types": [
+      "PhotoGrid"
+    ]
+  },
+  "W08_Photos@pick": {
+    "live": true,
+    "tap": [
+      "choose",
+      {
+        "node": "PhotoGrid",
+        "kind": "set",
+        "value": [
+          "sample:ok"
+        ]
+      },
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "has-bytes"
+    ],
+    "absent": [
+      "no-photo"
+    ],
+    "json": [
+      "remote:sample:ok"
+    ]
+  },
+  "W09_PhotoList": {
+    "live": true,
+    "tap": [
+      "many",
+      {
+        "node": "PhotoGrid",
+        "kind": "set",
+        "value": [
+          "sample:ok1",
+          "sample:ok2"
+        ]
+      },
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "count-2"
+    ],
+    "json": [
+      "remote:sample:ok1",
+      "remote:sample:ok2"
+    ]
+  },
+  "W10_Bridges": {
+    "expect": [
+      "hello-1"
+    ],
+    "json": [
+      "\"material\":\"thin\"",
+      "\"name\":\"red\""
+    ]
+  },
+  "W10_Bridges@update": {
+    "tap": [
+      "change"
+    ],
+    "expect": [
+      "bye-1"
+    ]
+  },
+  "W11_MapReader": {
+    "tap": [
+      {
+        "node": "Map",
+        "kind": "set",
+        "value": {
+          "lat": 48.8606,
+          "lon": 2.3376,
+          "dLat": 0.1,
+          "dLon": 0.1,
+          "width": 400,
+          "height": 800
+        }
+      },
+      {
+        "mod": "onTap",
+        "value": {
+          "x": 200,
+          "y": 400
+        }
+      }
+    ],
+    "expect": [
+      "spot-48.86,2.34"
+    ]
+  },
+  "X01_Container": {
+    "expect": [
+      "count-3",
+      "done-1",
+      "order-fig,apple,pear"
+    ]
+  },
+  "X01_Container@add": {
+    "tap": [
+      "add"
+    ],
+    "expect": [
+      "count-4",
+      "order-kiwi,fig"
+    ]
+  },
+  "X01_Container@drop": {
+    "tap": [
+      "drop",
+      "drop"
+    ],
+    "expect": [
+      "count-1",
+      "order-pear"
+    ],
+    "absent": [
+      "row-apple"
+    ]
+  },
+  "X01_Container@wipe": {
+    "tap": [
+      "wipe"
+    ],
+    "expect": [
+      "count-0"
+    ],
+    "absent": [
+      "row-"
+    ]
+  },
+  "X01_Container@toggle": {
+    "tap": [
+      {
+        "mod": "onTap",
+        "text": "row-fig"
+      }
+    ],
+    "expect": [
+      "done-2"
+    ]
+  },
+  "X02_Empty": {
+    "expect": [
+      "count-0"
+    ],
+    "absent": [
+      "row-"
+    ]
+  },
+  "X02_Empty@add": {
+    "tap": [
+      "add",
+      "add"
+    ],
+    "expect": [
+      "count-2",
+      "row-kiwi"
+    ]
+  },
+  "X03_Computed": {
+    "expect": [
+      "count-1",
+      "order-seed"
+    ]
+  },
+  "X03_Computed@add": {
+    "tap": [
+      "add"
+    ],
+    "expect": [
+      "count-2",
+      "order-kiwi,seed"
+    ]
+  },
+  "X04_Samples": {
+    "expect": [
+      "samples-"
+    ],
+    "absent": [
+      "no-samples"
+    ]
+  },
+  "X05_Search": {
+    "expect": [
+      "found-apple,fig,pear"
+    ]
+  },
+  "X05_Search@find": {
+    "tap": [
+      "find"
+    ],
+    "expect": [
+      "found-apple"
+    ],
+    "absent": [
+      "fig"
+    ]
+  },
+  "X06_Relations": {
+    "expect": [
+      "folders-0-notes-0"
+    ]
+  },
+  "X06_Relations@make": {
+    "tap": [
+      "make"
+    ],
+    "expect": [
+      "folders-1-notes-2",
+      "inside-2",
+      "owner-work"
+    ]
+  },
+  "X06_Relations@unlink": {
+    "tap": [
+      "make",
+      "unlink"
+    ],
+    "expect": [
+      "folders-1-notes-2",
+      "inside-1",
+      "owner-nobody"
+    ]
+  },
+  "X06_Relations@unique": {
+    "tap": [
+      "make",
+      "again"
+    ],
+    "expect": [
+      "folders-1-"
+    ]
+  },
+  "X06_Relations@cascade": {
+    "tap": [
+      "make",
+      "burn"
+    ],
+    "expect": [
+      "folders-0-notes-0"
+    ]
+  },
+  "X07_Fetch": {
+    "tap": [
+      "fetch"
+    ],
+    "expect": [
+      "result-m-3"
+    ]
+  },
+  "X07_Fetch@rollback": {
+    "tap": [
+      "rollback"
+    ],
+    "expect": [
+      "result-true-3"
+    ]
+  },
+  "X08_Edit": {
+    "tap": [
+      {
+        "node": "TextField",
+        "value": "plum"
+      }
+    ],
+    "expect": [
+      "title-plum"
+    ]
+  },
+  "X09_Async": {
+    "live": true,
+    "tap": [
+      "load",
+      {
+        "wait": 10
+      }
+    ],
+    "expect": [
+      "async-late:false"
+    ]
+  },
+  "X09_Async@done": {
+    "live": true,
+    "tap": [
+      "load",
+      {
+        "wait": 40
+      },
+      {
+        "wait": 40
+      }
+    ],
+    "expect": [
+      "async-late:true,last:false"
+    ]
+  },
+  "X10_Trait": {
+    "file": "Data.swift",
+    "target": "preview:0",
+    "expect": [
+      "count-1",
+      "order-shared"
+    ]
+  },
+  "Y01_Phases": {
+    "live": true,
+    "expect": [
+      "phase-small"
+    ]
+  },
+  "Y01_Phases@next": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 60
+      }
+    ],
+    "expect": [
+      "phase-big"
+    ],
+    "json": [
+      "\"m\":\"animation\",\"curve\":{\"kind\":\"linear\",\"duration\":0.2}"
+    ]
+  },
+  "Y01_Phases@loop": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 60
+      },
+      {
+        "wait": 200
+      }
+    ],
+    "expect": [
+      "phase-small"
+    ]
+  },
+  "Y02_PhaseTrigger": {
+    "live": true,
+    "tap": [
+      {
+        "wait": 2000
+      }
+    ],
+    "expect": [
+      "step-0"
+    ]
+  },
+  "Y02_PhaseTrigger@go": {
+    "live": true,
+    "tap": [
+      "go"
+    ],
+    "expect": [
+      "step-1"
+    ]
+  },
+  "Y02_PhaseTrigger@end": {
+    "live": true,
+    "tap": [
+      "go",
+      {
+        "wait": 3000
+      }
+    ],
+    "expect": [
+      "step-0"
+    ]
+  },
+  "Y03_Keyframes": {
+    "live": true,
+    "tap": [
+      "go",
+      {
+        "wait": 100
+      }
+    ],
+    "expect": [
+      "scale-1.5",
+      "angle-0"
+    ]
+  },
+  "Y03_Keyframes@end": {
+    "live": true,
+    "tap": [
+      "go",
+      {
+        "wait": 100
+      },
+      {
+        "wait": 100
+      },
+      {
+        "wait": 1000
+      }
+    ],
+    "expect": [
+      "scale-1.0",
+      "angle-90"
+    ]
+  },
+  "Y04_Symbols": {
+    "json": [
+      "\"effect\":\"bounce\",\"on\":false,\"key\"",
+      "\"effect\":\"pulse\",\"on\":true",
+      "\"m\":\"content\",\"kind\":\"numericText\"",
+      "\"m\":\"match\",\"id\":\"s:hero\"",
+      "\"kind\":\"move\",\"edge\":\"leading\",\"leave\":\"opacity\""
+    ]
+  },
+  "Y05_Repeat": {
+    "json": [
+      "\"kind\":\"easeInOut\",\"duration\":0.5,\"delay\":0.1,\"repeat\":-1,\"reverse\":true"
+    ]
+  },
+  "T56_LayoutText": {
+    "expect": [
+      "tracked",
+      "fixed",
+      "half",
+      "masked",
+      "skeleton"
+    ],
+    "json": [
+      "\"m\":\"track\",\"value\":3",
+      "\"m\":\"baseline\",\"value\":2",
+      "\"m\":\"digits\"",
+      "\"m\":\"shrink\",\"value\":0.5",
+      "\"m\":\"fixed\",\"x\":true,\"y\":true",
+      "\"m\":\"priority\",\"value\":1",
+      "\"m\":\"z\",\"value\":2",
+      "\"m\":\"labelsHidden\"",
+      "\"m\":\"toggleStyle\",\"value\":\"button\"",
+      "\"m\":\"relative\"",
+      "\"m\":\"mask\"",
+      "\"m\":\"blend\",\"value\":\"multiply\"",
+      "\"m\":\"multiply\"",
+      "\"m\":\"redacted\""
+    ]
+  },
+  "W01_Static": {
+    "target": "widget:StepsWidget",
+    "expect": [
+      "small 6240",
+      "wide 6240",
+      "goal 8000",
+      "Daily steps"
+    ],
+    "absent": [
+      "small 6241"
+    ],
+    "types": [
+      "Gauge",
+      "ScrollView"
+    ],
+    "json": [
+      "\"widget\":true",
+      "\"m\":\"clip\",\"shape\":{\"shape\":\"circle\"}"
+    ]
+  },
+  "W02_Intent": {
+    "target": "widget:CityWidget",
+    "live": true,
+    "tap": [
+      {
+        "wait": 1500
+      }
+    ],
+    "expect": [
+      "Hello Paris"
+    ]
+  },
+  "W03_IntentWaiting": {
+    "target": "widget:CityWidget",
+    "live": true,
+    "expect": [
+      "empty"
+    ]
+  },
+  "W04_Bundle": {
+    "target": "widget:AllWidgets",
+    "live": true,
+    "tap": [
+      {
+        "wait": 1500
+      }
+    ],
+    "expect": [
+      "small 6240",
+      "Hello Paris",
+      "City"
+    ]
+  },
+  "W05_Preview": {
+    "target": "preview:0",
+    "file": "Widgets.swift",
+    "expect": [
+      "wide 77"
+    ],
+    "absent": [
+      "wide 99",
+      "small 77"
+    ]
+  },
+  "W06_Provider": {
+    "target": "provider:Steps_Previews",
+    "expect": [
+      "wide 55"
+    ],
+    "absent": [
+      "small 55"
+    ]
+  },
+  "T57_Between": {
+    "expect": [
+      "days 396",
+      "back -396",
+      "years 1 hours 749"
+    ]
+  },
+  "T58_Fields": {
+    "expect": [
+      "First",
+      "Once",
+      "Held",
+      "Range"
+    ],
+    "json": [
+      "\"vertical\":true",
+      "\"editor\":true",
+      "\"value\":null,\"min\":4",
+      "\"value\":3,\"min\":3",
+      "\"value\":5,\"min\":2"
+    ]
+  },
+  "T59_Pictures": {
+    "json": [
+      "\"name\":\"Badge\",\"template\":true",
+      "\"name\":\"Badge\",\"template\":false"
+    ]
+  },
+  "ContentView@tabs": {
+    "project": "src-tauri/templates/tabs",
+    "expect": [
+      "Lisbon",
+      "%home%",
+      "%search%",
+      "%settings%"
+    ]
+  },
+  "PlaceView@tabs": {
+    "project": "src-tauri/templates/tabs",
+    "target": "view:SettingsView",
+    "expect": [
+      "%theme%",
+      "%notifications%",
+      "1.0"
+    ]
+  },
+  "ContentView@tabsDetail": {
+    "project": "src-tauri/templates/tabs",
+    "tap": [
+      "Kyoto"
+    ],
+    "expect": [
+      "Japan"
+    ]
+  },
+  "ContentView@data": {
+    "project": "src-tauri/templates/data",
+    "target": "preview:0",
+    "file": "ContentView.swift",
+    "expect": [
+      "%title%",
+      "%empty%",
+      "%emptyHint%"
+    ]
+  },
+  "ContentView@dataAdd": {
+    "project": "src-tauri/templates/data",
+    "target": "preview:0",
+    "file": "ContentView.swift",
+    "tap": [
+      "%add%"
+    ],
+    "expect": [
+      "%new%",
+      "%pin%"
+    ]
+  },
+  "ContentView@api": {
+    "project": "src-tauri/templates/api",
+    "live": true,
+    "net": {
+      "https://itunes.apple.com/search?term=Daft%20Punk&entity=album&limit=30": {
+        "json": {
+          "results": [
+            {
+              "collectionId": 1,
+              "collectionName": "Discovery",
+              "artistName": "Daft Punk"
+            }
+          ]
+        }
+      }
+    },
+    "expect": [
+      "%title%",
+      "Discovery",
+      "Daft Punk"
+    ],
+    "absent": [
+      "%error%"
+    ],
+    "tap": [
+      {
+        "wait": 50
+      }
+    ]
+  },
+  "ContentView@apiDown": {
+    "project": "src-tauri/templates/api",
+    "live": true,
+    "expect": [
+      "%error%",
+      "%retry%"
+    ],
+    "absent": [
+      "Discovery"
+    ],
+    "tap": [
+      {
+        "wait": 50
+      }
+    ]
+  },
+  "RealPatterns": {
+    "expect": [
+      "Ada at 3",
+      "row 1",
+      "row 2",
+      "Creator",
+      "number 4",
+      "word five",
+      "MA-1+ZZ",
+      "Orders 7",
+      "Flavour Glaze",
+      "loud",
+      "inside",
+      "styled"
+    ],
+    "absent": [
+      "no session",
+      "Plain"
+    ]
+  },
+  "RealSyntax": {
+    "expect": [
+      "drained 5",
+      "once 1",
+      "pair left 2",
+      "same true",
+      "count 3",
+      "is red"
+    ],
+    "absent": [
+      "not red"
+    ]
+  },
+  "RealCombine": {
+    "expect": [
+      "shown ANN",
+      "length 3"
+    ]
+  },
+  "RealCombine@change": {
+    "live": true,
+    "expect": [
+      "shown ROBERT",
+      "length 6"
+    ],
+    "tap": [
+      "Change",
+      {
+        "wait": 20
+      }
+    ]
+  },
+  "RealFlow": {
+    "expect": [
+      "Swift",
+      "Rust",
+      "Go"
+    ],
+    "types": [
+      "Layout"
+    ],
+    "arrange": {
+      "width": 100,
+      "sizes": [
+        [
+          40,
+          20
+        ],
+        [
+          40,
+          30
+        ],
+        [
+          30,
+          20
+        ]
+      ],
+      "gives": [
+        [
+          90,
+          60
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          0
+        ],
+        [
+          0,
+          40
+        ]
+      ]
+    }
+  },
+  "RealShares": {
+    "expect": [
+      "one",
+      "three"
+    ],
+    "types": [
+      "Layout"
+    ],
+    "arrange": {
+      "width": 200,
+      "sizes": [
+        [
+          20,
+          20
+        ],
+        [
+          30,
+          20
+        ]
+      ],
+      "gives": [
+        [
+          200,
+          20
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          0
+        ]
+      ]
+    }
+  },
+  "RealStacks": {
+    "expect": [
+      "left",
+      "right",
+      "A long title",
+      "total 20 from 4,5",
+      "swapped yx"
+    ],
+    "types": [
+      "HStack",
+      "ViewThatFits"
+    ]
+  },
+  "RealLists": {
+    "expect": [
+      "rows 3 names 3 total 15",
+      "last 6",
+      "picked 0 zeros 3"
+    ]
+  },
+  "RealGroupedLets": {
+    "expect": [
+      "Now 23",
+      "5 6 1 2 3 4"
+    ]
+  },
+  "RealExtensionInits": {
+    "expect": [
+      "box 6 7 8",
+      "HEY",
+      "low"
+    ]
+  },
+  "RealStaticFactories": {
+    "expect": [
+      "empty -1",
+      "tile 4 4"
+    ]
   }
 }

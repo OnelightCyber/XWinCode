@@ -2,6 +2,69 @@ import type { Entry, Settings } from "./types";
 
 const ROOT = "C:\\Users\\dev\\XWinCode Projects\\HelloApp";
 
+let mockPages = 0;
+
+function mockPage({ url, width, height, dark }: { url: string | null; width: number; height: number; dark: boolean }): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width);
+  canvas.height = Math.round(height);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = dark ? "#111" : "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#f05138";
+  ctx.fillRect(0, 0, canvas.width, 56);
+  ctx.fillStyle = "#fff";
+  ctx.font = "600 17px sans-serif";
+  ctx.fillText(url ?? "HTML", 16, 34);
+  return canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+}
+
+async function mockTile(z: number, x: number, y: number): Promise<ArrayBuffer> {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = (x + y) % 2 ? "#f2efe9" : "#eae6dd";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = "#aad3df";
+  ctx.fillRect(0, 150 + ((x * 37) % 60), 256, 26);
+  ctx.fillStyle = "#c8e6b4";
+  ctx.fillRect(20 + ((y * 53) % 90), 24, 84, 60);
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 9;
+  ctx.strokeRect(-6, -6, 134, 134);
+  ctx.fillStyle = "#8a8578";
+  ctx.font = "13px sans-serif";
+  ctx.fillText(`${z}/${x}/${y}`, 136, 28);
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done));
+  return blob!.arrayBuffer();
+}
+
+function mockCatalogs() {
+  const found = new Map<string, { path: string; name: string; colors: { name: string; path: string; light: number[] | null; dark: number[] | null }[]; images: { name: string; path: string; template: boolean; pictures: { path: string; scale: number }[] }[] }>();
+  for (const [file, text] of Object.entries(files)) {
+    const m = /^(.*\\([^\\]+\.xcassets))\\(?:(.+)\.(colorset|imageset)\\)?Contents\.json$/.exec(file);
+    if (!m) continue;
+    const catalog = found.get(m[1]) ?? { path: m[1], name: m[2], colors: [], images: [] };
+    found.set(m[1], catalog);
+    if (!m[3]) continue;
+    const doc = JSON.parse(text);
+    const path = `${m[1]}\\${m[3]}.${m[4]}`;
+    const name = m[3].replace(/\\/g, "/");
+    if (m[4] === "colorset") {
+      const part = (v: string) => (v.startsWith("0x") ? parseInt(v, 16) / 255 : Number(v));
+      const read = (dark: boolean) => {
+        const c = doc.colors.find((x: { appearances?: unknown }) => !!x.appearances === dark)?.color.components;
+        return c ? [c.red, c.green, c.blue, c.alpha].map(part) : null;
+      };
+      catalog.colors.push({ name, path, light: read(false), dark: read(true) });
+    } else {
+      const pictures = (doc.images as { filename?: string; scale?: string }[]).filter((i) => i.filename).map((i) => ({ path: `${path}\\${i.filename}`, scale: Number(i.scale?.[0] ?? 1) }));
+      catalog.images.push({ name, path, template: !!doc.properties?.["template-rendering-intent"], pictures });
+    }
+  }
+  return [...found.values()];
+}
+
 const files: Record<string, string> = {
   [`${ROOT}\\Package.swift`]: `// swift-tools-version: 6.0
 import PackageDescription
@@ -191,6 +254,8 @@ struct AnimDemo: View {
 }
 `,
   [`${ROOT}\\Resources\\Logo.svg`]: `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160"><rect width="240" height="160" rx="24" fill="#0a84ff"/><circle cx="120" cy="80" r="42" fill="#ffffff"/></svg>`,
+  [`${ROOT}\\Sources\\HelloApp\\Assets.xcassets\\Badge.imageset\\badge.svg`]: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><path d="M40 6l9 20 22 2-17 15 5 22-19-11-19 11 5-22L9 28l22-2z" fill="#ff9500"/></svg>`,
+  [`${ROOT}\\Sources\\HelloApp\\Assets.xcassets\\Badge.imageset\\Contents.json`]: `{ "images" : [ { "filename" : "badge.svg", "idiom" : "universal" } ], "info" : { "author" : "xcode", "version" : 1 } }`,
   [`${ROOT}\\Sources\\HelloApp\\Assets.xcassets\\Brand.colorset\\Contents.json`]: `{
   "colors" : [
     { "color" : { "color-space" : "srgb", "components" : { "alpha" : "1.000", "blue" : "0.945", "green" : "0.353", "red" : "0.369" } }, "idiom" : "universal" },
@@ -323,7 +388,9 @@ const suggestProduct = (url: string) => {
     .join("");
 };
 
-async function simulateAi(request: { chat: string; root: string; text: string }) {
+let answerMock: ((answer: { text: string; image?: string | null }) => void) | null = null;
+
+async function simulateAi(request: { chat: string; root: string; text: string; auto?: boolean }) {
   const run = { cancelled: false };
   aiRuns.set(request.chat, run);
   const chat = request.chat;
@@ -353,7 +420,16 @@ async function simulateAi(request: { chat: string; root: string; text: string })
   );
   emit({ kind: "edit", path, original, proposed: proposed === original ? original + "\n// reset\n" : proposed });
   emit({ kind: "edit", path: `${ROOT}\\Sources\\HelloApp\\Counter.swift`, original: null, proposed: "import Observation\n\n@Observable\nfinal class Counter {\n    var value = 0\n\n    func reset() {\n        value = 0\n    }\n}\n" });
-  await say("Apply the change, then run the app with `Ctrl+R`:\n\n```swift\nButton(\"Reset\") { taps = 0 }\n```\n");
+  if (request.auto) {
+    for (const [id, name] of ["see_preview", "build_app"].entries()) {
+      const answer = await new Promise<{ text: string; image?: string | null }>((done) => {
+        answerMock = done;
+        emit({ kind: "ask", id: id + 1, name, input: name === "see_preview" ? { file: path, dark: true } : {} });
+      });
+      (window as unknown as { __asks?: unknown[] }).__asks = [...((window as unknown as { __asks?: unknown[] }).__asks ?? []), answer];
+    }
+  }
+  await say(request.auto ? "The counter can be reset, the screen looks right in dark mode and the app **builds**." : "Apply the change, then run the app with `Ctrl+R`:\n\n```swift\nButton(\"Reset\") { taps = 0 }\n```\n");
   if (!run.cancelled) emit({ kind: "done", stop: "end", model: "claude-opus-5-5", usage: { input: 5210, output: 418, cacheRead: 4096, cacheWrite: 1100 } });
   aiRuns.delete(chat);
 }
@@ -571,6 +647,11 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       if (aiRuns.has(a.request.chat)) throw "The assistant is still answering.";
       void simulateAi(a.request);
       return r(undefined);
+    case "ai_answer":
+      answerMock?.(a.answer);
+      return r(undefined);
+    case "canvas_shot":
+      return r((window as unknown as { __shot?: string }).__shot ?? "");
     case "ai_cancel":
     case "ai_reset": {
       const run = aiRuns.get(a.chat);
@@ -596,7 +677,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
         const stats = { type: "stats", fps: 118 + Math.round(Math.random() * 2), maxFps: 120, memoryMB: 38 + Math.random() * 4, cpu: 3 + Math.random() * 5, thermal: "nominal", lowPower: false, battery: 0.82 };
         mockEmit("preview://message", { session, message: JSON.stringify(stats) });
       }, 1000);
-      const hello = { type: "hello", version: 1, name: "iPhone", model: "iPhone", machine: "iPhone16,1", system: "26.0", width: 393, height: 852, scale: 3, maxFps: 120 };
+      const hello = { type: "hello", version: 2, name: "iPhone", model: "iPhone", machine: "iPhone16,1", system: "26.0", width: 393, height: 852, scale: 3, maxFps: 120 };
       return r({ session, hello: JSON.stringify(hello) });
     }
     case "dap_start":
@@ -623,7 +704,29 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r(true);
     case "trust_project":
       return r(undefined);
+    case "find_projects":
+      return r({ projects: [`${a.path}\\Shop.xcodeproj`], packages: [`${a.path}\\ShopKit`] });
+    case "xcode_inspect":
+    case "xcode_import":
+      if (cmd === "xcode_import") return r({ root: ROOT, name: "HelloApp", kind: "iosApp", bundleId: "com.example.HelloApp" });
+      return r({ project: "Shop.xcodeproj", root: ROOT, targets: ["Shop", "Shop Beta"], target: a.target ?? "Shop", bundleId: "com.demo.Shop", minIos: "18.0", swiftFiles: 86, images: 24, colors: 6, languages: ["en", "fr"], packages: ["swift-collections"], modules: ["ShopCore"], extensions: ["ShopWidget"], notes: [{ code: "storyboard", items: ["Main.storyboard"] }, { code: "vector", items: ["logo", "cart", "star", "heart"] }], imported: false });
+    case "widget_add":
+      return r({ file: `${ROOT}\\Sources\\HelloApp\\ContentView.swift` });
+    case "clone_read": {
+      const m = /^(?:https:\/\/)?(?:github\.com\/)?([\w-]+)\/([\w.-]+)$/.exec(String(a.text).trim());
+      return r(m ? { url: `https://github.com/${m[1]}/${m[2]}.git`, branch: null, name: m[2] } : null);
+    }
+    case "clone_start":
+      return (async () => {
+        for (const percent of [10, 40, 80]) {
+          mockEmit("clone://progress", { percent, detail: `Receiving objects: ${percent}%` });
+          await new Promise((ok) => setTimeout(ok, 350));
+        }
+        return `${a.location}\\Cloned` as never;
+      })();
     case "open_project":
+      if (String(a.path).endsWith("Cloned")) throw "No Package.swift in this folder.";
+      return r({ root: ROOT, name: "HelloApp", kind: "iosApp", bundleId: "com.example.HelloApp" });
     case "create_project":
       return r({ root: ROOT, name: "HelloApp", kind: "iosApp", bundleId: "com.example.HelloApp" });
     case "read_dir":
@@ -696,8 +799,61 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       }
       return r(made);
     }
+    case "canvas_fetch": {
+      await delay(400);
+      const { url } = a.request as { url: string };
+      const hit = files[`${ROOT}\\.net\\${url}`];
+      if (hit === undefined) throw "cannotFindHost";
+      return r({ status: 200, url, headers: { "content-type": hit.startsWith("<svg") ? "image/svg+xml" : "application/json" }, body: btoa(unescape(encodeURIComponent(hit))) });
+    }
+    case "canvas_web_open": {
+      const id = ++mockPages;
+      const request = a.request as { url: string | null; width: number; height: number; dark: boolean };
+      setTimeout(() => mockEmit("canvas://web", { id, data: mockPage(request) }), 500);
+      return r(id);
+    }
+    case "canvas_web_load":
+      setTimeout(() => mockEmit("canvas://web", { id: a.id, data: mockPage({ url: a.url as string | null, width: 393, height: 600, dark: false }) }), 300);
+      return r(undefined);
+    case "canvas_web_size":
+    case "canvas_web_input":
+    case "canvas_web_close":
+      return r(undefined);
+    case "canvas_tile":
+      return r(await mockTile(Number(a.z), Number(a.x), Number(a.y)));
+    case "canvas_media":
+      return r((window as { mockMedia?: string }).mockMedia ?? null);
+    case "canvas_resource": {
+      const key = Object.keys(files).find((f) => f.toLowerCase().endsWith(`\\${String(a.name).toLowerCase()}`));
+      return r(key ? btoa(unescape(encodeURIComponent(files[key]))) : null);
+    }
+    case "asset_catalogs":
+      return r(mockCatalogs());
+    case "asset_create": {
+      const made = `${ROOT}\\Sources\\HelloApp\\Assets.xcassets`;
+      files[`${made}\\Contents.json`] ??= "{}";
+      return r(made);
+    }
+    case "asset_color":
+      if (a.fresh && `${a.set}\\Contents.json` in files) throw "A file or folder with this name already exists.";
+      files[`${a.set}\\Contents.json`] = JSON.stringify({ colors: [a.light, a.dark].flatMap((c, i) => (c ? [{ idiom: "universal", ...(i ? { appearances: [{ appearance: "luminosity", value: "dark" }] } : {}), color: { components: { red: c[0].toFixed(3), green: c[1].toFixed(3), blue: c[2].toFixed(3), alpha: c[3].toFixed(3) } } }] : [])) });
+      return r(undefined);
+    case "asset_image": {
+      const kept = a.fresh ? [] : (mockCatalogs()[0]?.images.find((i) => i.path === a.set)?.pictures ?? []);
+      for (const p of a.pictures as { scale: number; data: string | null }[]) {
+        const old = kept.findIndex((k) => k.scale === p.scale);
+        if (old >= 0) delete files[kept.splice(old, 1)[0].path];
+        if (!p.data) continue;
+        const path = `${a.set}\\image@${p.scale}x.png`;
+        files[path] = p.data;
+        kept.push({ path, scale: p.scale });
+      }
+      files[`${a.set}\\Contents.json`] = JSON.stringify({ images: kept.map((k) => ({ idiom: "universal", scale: `${k.scale}x`, filename: k.path.split("\\").pop() })), properties: a.template ? { "template-rendering-intent": "template" } : {} });
+      return r(undefined);
+    }
     case "read_image_data_url":
       if (!(a.path in files)) throw "File not found";
+      if (files[a.path].startsWith("data:")) return r(files[a.path]);
       return r(`data:image/svg+xml;utf8,${encodeURIComponent(files[a.path])}`);
     case "git_status":
       return r({ available: true, locked: false, repo: repo.exists, head: repo.exists ? repo.head : null, branch: repo.exists ? repo.branch : null, upstream: repo.exists ? `origin/${repo.branch}` : null, ahead: repo.ahead, behind: 0, files: repo.exists ? repoFiles() : [] });

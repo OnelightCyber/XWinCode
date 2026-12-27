@@ -112,6 +112,9 @@ function localizeMod(m: Mod, tr: (s: string) => string): Mod {
   } else if (next.m === "search") {
     const prompt = tr(next.prompt);
     if (prompt !== next.prompt) next = { ...next, prompt };
+  } else if (next.m === "present" && next.title) {
+    const title = tr(next.title);
+    if (title !== next.title) next = { ...next, title };
   }
   return next;
 }

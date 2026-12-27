@@ -8,18 +8,24 @@ import {
   Copy,
   FileCode2,
   FilePlus2,
+  Eye,
+  FlaskConical,
   FolderTree,
+  Hammer,
   KeyRound,
   Paperclip,
+  Play,
   Search,
   Settings2,
   Sparkles,
   Square,
   SquarePen,
+  Undo2,
   X,
+  Zap,
 } from "lucide-react";
 import { t, type TKey } from "../i18n";
-import { modelLabel, needsSetup, type AiItem, useAi } from "../lib/ai";
+import { modelLabel, needsSetup, type AiItem, type ToolState, useAi } from "../lib/ai";
 import { diffRows } from "../lib/diff";
 import { api } from "../lib/ipc";
 import { basename, relative } from "../lib/paths";
@@ -128,23 +134,39 @@ const TOOL_ICON: Record<string, ReactNode> = {
   read: <FileCode2 size={12} />,
   list: <FolderTree size={12} />,
   search: <Search size={12} />,
+  build: <Hammer size={12} />,
+  test: <FlaskConical size={12} />,
+  look: <Eye size={12} />,
+  run: <Play size={12} />,
 };
 
-function ToolRow({ name, detail }: { name: string; detail: string }) {
-  const key = (["read", "list", "search"].includes(name) ? `ai.tool.${name}` : "ai.tool.other") as TKey;
+function ToolRow({ name, detail, state, image }: { name: string; detail: string; state?: ToolState; image?: string }) {
+  const [large, setLarge] = useState(false);
+  const key = (TOOL_ICON[name] ? `ai.tool.${name}` : "ai.tool.other") as TKey;
   return (
-    <div className="ai-tool">
-      {TOOL_ICON[name] ?? <Sparkles size={12} />}
-      <span>{t(key, { detail: detail || ".", name })}</span>
-    </div>
+    <>
+      <div className={`ai-tool${state ? ` ${state}` : ""}`}>
+        {TOOL_ICON[name] ?? <Sparkles size={12} />}
+        <span>{t(key, { detail: detail || (state ? "" : "."), name }).trim()}</span>
+        {state === "running" && <i className="ai-spin" />}
+        {state === "done" && <Check size={12} />}
+        {state === "failed" && <X size={12} />}
+      </div>
+      {image && (
+        <button className={`ai-shot${large ? " large" : ""}`} title={t("ai.tool.zoom")} onClick={() => setLarge(!large)}>
+          <img src={`data:image/jpeg;base64,${image}`} alt="" />
+        </button>
+      )}
+    </>
   );
 }
 
 function EditCard({ item }: { item: Extract<AiItem, { kind: "edit" }> }) {
   const project = useStore((s) => s.project);
   const openFile = useStore((s) => s.openFile);
-  const { apply, reject } = useAi.getState();
-  const [open, setOpen] = useState(true);
+  const busy = useAi((s) => s.busy);
+  const { apply, reject, revert } = useAi.getState();
+  const [open, setOpen] = useState(item.state !== "applied" && !useAi.getState().auto);
   const rows = useMemo(() => diffRows(item.original ?? "", item.proposed), [item.original, item.proposed]);
   const added = rows.filter((r) => r.kind === "add").length;
   const removed = rows.filter((r) => r.kind === "del").length;
@@ -177,15 +199,19 @@ function EditCard({ item }: { item: Extract<AiItem, { kind: "edit" }> }) {
           )}
           {item.state === "applied" && (
             <>
-              <span className="ai-state ok">
-                <Check size={12} /> {t("ai.edit.applied")}
+              <span className="ai-state ok" title={t("ai.edit.applied")}>
+                <Check size={12} />
               </span>
               <button className="btn small ghost" onClick={() => void openFile(item.path)}>
                 {t("common.open")}
               </button>
+              <button className="icon-btn" title={t("ai.edit.undo")} disabled={busy} onClick={() => void revert(item.id)}>
+                <Undo2 size={13} />
+              </button>
             </>
           )}
           {item.state === "rejected" && <span className="ai-state">{t("ai.edit.rejected")}</span>}
+          {item.state === "undone" && <span className="ai-state">{t("ai.edit.undone")}</span>}
           {item.state === "stale" && <span className="ai-state warn">{t("ai.edit.stale")}</span>}
         </div>
       </div>
@@ -270,11 +296,13 @@ export function Assistant({ width }: { width: number }) {
   const attachment = useAi((s) => s.attachment);
   const includeFile = useAi((s) => s.includeFile);
   const focusTick = useAi((s) => s.focusTick);
+  const auto = useAi((s) => s.auto);
+  const turnStart = useAi((s) => s.turnStart);
   const settings = useStore((s) => s.settings);
   const active = useStore((s) => s.active);
   const selection = useStore((s) => s.cursor.selection);
   const sheet = useStore((s) => s.sheet);
-  const { send, stop, reset, attach, setIncludeFile, applyAll } = useAi.getState();
+  const { send, stop, reset, attach, setIncludeFile, applyAll, revertAll, setAuto } = useAi.getState();
   const { toggle, openSheet } = useStore.getState();
   const [draft, setDraft] = useState("");
   const [keys, setKeys] = useState<AiKeyStatus | null>(null);
@@ -324,6 +352,7 @@ export function Assistant({ width }: { width: number }) {
   };
 
   const pending = items.filter((i) => i.kind === "edit" && i.state === "pending").length;
+  const written = items.slice(turnStart).filter((i) => i.kind === "edit" && i.state === "applied").length;
   const lastKind = items[items.length - 1]?.kind;
   const fileChip = active ? (selection > 0 ? t("ai.chip.selection", { file: basename(active) }) : basename(active)) : null;
 
@@ -373,7 +402,7 @@ export function Assistant({ width }: { width: number }) {
             case "reply":
               return <Reply key={item.id} item={item} live={busy && n === items.length - 1} />;
             case "tool":
-              return <ToolRow key={item.id} name={item.name} detail={item.detail} />;
+              return <ToolRow key={item.id} name={item.name} detail={item.detail} state={item.state} image={item.image} />;
             case "edit":
               return <EditCard key={item.id} item={item} />;
             case "note":
@@ -400,8 +429,20 @@ export function Assistant({ width }: { width: number }) {
           </button>
         </div>
       )}
+      {pending < 2 && written > 1 && !busy && (
+        <div className="ai-bulk">
+          <span>{t("ai.edit.written", { count: written })}</span>
+          <button className="btn small" onClick={() => void revertAll()}>
+            <Undo2 size={12} /> {t("ai.edit.undoAll")}
+          </button>
+        </div>
+      )}
       <div className="ai-compose">
         <div className="ai-chips">
+          <button className={`ai-chip ai-auto${auto ? " on" : ""}`} aria-pressed={auto} disabled={busy} title={t("ai.auto.hint")} onClick={() => setAuto(!auto)}>
+            <Zap size={11} />
+            {t("ai.auto")}
+          </button>
           {fileChip && (
             <button className={`ai-chip${includeFile ? " on" : ""}`} title={t("ai.chip.fileHint")} onClick={() => setIncludeFile(!includeFile)}>
               <FileCode2 size={11} />

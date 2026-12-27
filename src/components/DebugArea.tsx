@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToDot, ArrowUpFromDot, ChevronDown, ChevronRight, CornerDownLeft, ListFilter, Pause, Play, Plus, RedoDot, Smartphone, Square, SquareTerminal, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { keys, t } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
@@ -9,7 +9,8 @@ import type { LogLine } from "../lib/types";
 import { Seg } from "./Controls";
 import { DeviceConsole } from "./DeviceConsole";
 import { useMenu } from "./Menu";
-import { TerminalView } from "./Terminal";
+
+const TerminalView = lazy(() => import("./Terminal").then((m) => ({ default: m.TerminalView })));
 
 const LINE_H = 18;
 const LOCATED = /^(.+?):(\d+):(\d+): (error|warning|note): /;
@@ -264,7 +265,9 @@ export function DebugArea({ height, visible }: { height: number; visible: boolea
           </div>
         )}
         {terminals.map((term) => (
-          <TerminalView key={term.key} tab={term} cwd={root} visible={visible && debugTab === term.key} onTitle={renameTerminal} onExit={() => undefined} />
+          <Suspense key={term.key} fallback={null}>
+            <TerminalView tab={term} cwd={root} visible={visible && debugTab === term.key} onTitle={renameTerminal} onExit={() => undefined} />
+          </Suspense>
         ))}
       </div>
       {menu.node}

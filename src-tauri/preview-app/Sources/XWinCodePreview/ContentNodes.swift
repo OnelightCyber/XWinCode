@@ -7,10 +7,12 @@ struct ImageNode: View {
     var body: some View {
         let resizable = node.has("resizable")
         if let image = node.image {
+            let tinted = node.bool("template") == true
+            let shown = tinted ? image.withRenderingMode(.alwaysTemplate) : image
             if resizable {
-                Image(uiImage: image).resizable()
+                Image(uiImage: shown).resizable()
             } else {
-                Image(uiImage: image)
+                Image(uiImage: shown)
             }
         } else if let symbol = node.string("system") {
             if resizable {

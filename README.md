@@ -20,6 +20,8 @@
 <p align="center">
   <a href="https://github.com/OnelightCyber/XWinCode/releases/latest"><b>Download</b></a>
   &nbsp;·&nbsp;
+  <a href="https://onelightcyber.github.io/XWinCode/"><b>Website</b></a>
+  &nbsp;·&nbsp;
   <a href="#set-up-everything-in-one-line"><b>One-line setup</b></a>
   &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a>
@@ -92,6 +94,7 @@ Options: `-Yes` (accept every default), `-SkipWindowsToolchain`, `-SkipIos`, `-S
 - **Live on iPhone**: the free XWinCode Preview app draws the same preview with Apple's real SwiftUI on your iPhone, over USB or Wi-Fi, sends your taps back, and reports real fps, memory, CPU and thermal state. One click installs it from the Canvas. Take a screenshot of the iPhone or record a video of the preview without leaving the Canvas.
 - **Selection mode**: click a view in the preview to jump to its code, and see the view under the cursor outlined. The **view inspector** changes its font, colors, padding, frame or text and rewrites the code for you. **Variants** show light and dark, several screen sizes, text sizes, orientations or every `#Preview` side by side.
 - **iPhone Screen**: the real screen of your plugged-in iPhone right in the Canvas. Run on Save rebuilds and reopens your app on the phone each time you save.
+- **Network**: the preview makes the real requests of your app. See each one with its response, and try a slow connection, no connection or a server error.
 - **View tree and state**: browse the views of the preview, and change its `@State` values to see every case without touching the code. Preview the app in any language of your `.xcstrings` catalog.
 
 <p align="center">
@@ -100,11 +103,15 @@ Options: `-Yes` (accept every default), `-SkipWindowsToolchain`, `-SkipIos`, `-S
 
 **Build, run and debug**
 - **Windows programs**: Swift packages built with the official toolchain (`swift build`, `run`, `test`). Errors land in the editor, progress is live, and the console takes standard input.
-- **Debugger** for Windows programs, built on LLDB: breakpoints in the gutter (`F9`), conditional breakpoints and logpoints, watch expressions, variables, call stack, Continue (`F5`), Step Over (`F10`), Step Into (`F11`) and Step Out (`Shift+F11`).
+- **Debugger** for Windows programs and for apps on a plugged-in iPhone (iOS 17 or later), built on LLDB: breakpoints in the gutter (`F9`), conditional breakpoints and logpoints, watch expressions, variables, call stack, Continue (`F5`), Step Over (`F10`), Step Into (`F11`) and Step Out (`Shift+F11`).
 - **Test navigator** (`Ctrl+6`): XCTest and swift-testing tests, run all of them, a suite or a single test, with pass, fail and duration.
 - **Swift packages**: add a dependency from its URL with a version rule, remove it, resolve or update, and see every resolved version.
 - **iPhone apps**: built, signed and installed by [xtool](https://github.com/xtool-org/xtool) in WSL, over USB or Wi-Fi.
-- **Project templates**: iOS app (SwiftUI), Windows command-line tool, library with tests.
+- **Project templates**: iPhone app, app with tabs, saved data with SwiftData, web API, Windows command-line tool, library with tests.
+- **Xcode projects**: open a `.xcodeproj` and XWinCode prepares it for Windows without modifying it, with its packages at their pinned versions, colors, images, translations and extensions. Storyboards and Core Data models still need a Mac.
+- **Asset catalogs**: edit colors and images, draw an app icon from a symbol or letters, and use them in the app as in Xcode. SVG images are converted to PNG in one click.
+- **Clone from GitHub**: paste a link, and the project opens when the download ends.
+- **Widgets**: add one from the File menu with three designs to start from, and see it on the Home Screen in the Canvas.
 - **Project settings**: bundle ID, display name, version and build, app icon (drop any image, it is cropped to 1024 × 1024), privacy permissions, minimum iOS version, devices, orientations, capabilities (HealthKit, App Groups, push…) and background modes, without touching `Info.plist` or the entitlements file by hand.
 
 **iPhone**
@@ -202,6 +209,10 @@ src/                  React interface
   components/canvas/  Canvas panel and SwiftUI renderer
 src-tauri/src/
   builder.rs          scheme actions (build, run, test, archive)
+  xcode.rs, pbx.rs    Xcode project import
+  catalogs.rs         asset catalogs for iPhone builds
+  macros.rs           SwiftData and #Predicate for iPhone builds
+  widget.rs           widget targets
   process.rs          streamed tasks and diagnostics
   device.rs           iPhone discovery (usbmuxd and lockdown)
   bridge.rs           usbmuxd bridge from Windows to WSL (stdio interop)
@@ -209,6 +220,7 @@ src-tauri/src/
   preview.rs          Live on iPhone link (usbmuxd tunnel to XWinCode Preview)
   capture.rs          iPhone screenshots (go-ios, verified and run on demand)
   dap.rs              debugger bridge (lldb-dap)
+  phonedebug.rs       debugger connection to the iPhone
   installs.rs         installed apps and their expiry dates
   projcfg.rs          project settings (xtool.yml, Info.plist, icon)
   lsp.rs              SourceKit-LSP bridge (Windows or WSL)
@@ -217,6 +229,7 @@ src-tauri/src/
   trust.rs            Restricted Mode (trusted projects)
   i18n.rs             backend translations
 src-tauri/preview-app/  XWinCode Preview, the companion iPhone app (SwiftUI, built with xtool)
+website/                The website (Next.js, exported as static pages)
 scripts/
   install.ps1         one-line setup
   release.mjs         changelog, version bump and release tag
@@ -253,9 +266,23 @@ Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 Found a security issue? Please report it privately, as described in [SECURITY.md](SECURITY.md).
 
+## What goes over the network
+
+XWinCode has no account, no telemetry and no server of its own. It goes online for:
+
+- **Updates and tools**: GitHub Releases, and the tools you install from Settings. Files XWinCode downloads by itself (go-ios, OpenAppleMacros) are checked against a SHA-256 written in the app.
+- **The Canvas**: the requests your own code makes, and map tiles from OpenStreetMap when a view shows a `Map`.
+- **The AI assistant**, once you set up a provider: your messages, the files it reads and, in Autopilot, pictures of the Canvas go to the provider you chose. With Ollama or LM Studio they stay on your PC.
+
+## Third-party work
+
+Symbols are drawn from [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) and [Framework7 Icons](https://github.com/framework7io/framework7-icons) (MIT). Maps in the Canvas are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). iPhone builds rely on [xtool](https://github.com/xtool-org/xtool) and [OpenAppleMacros](https://github.com/xtool-org/OpenAppleMacros) (MIT), and screenshots on [go-ios](https://github.com/danielpaulus/go-ios) (MIT).
+
 ## License
 
 XWinCode is free software, released under the [GNU General Public License, version 3](LICENSE) or any later version (GPL-3.0-or-later). You can use, study, change and share it, as long as every version you distribute stays under the same license and comes with its source code.
+
+The website in [`website/`](website) is the exception: it is under the [Mozilla Public License 2.0](website/LICENSE).
 
 ## Apple software
 

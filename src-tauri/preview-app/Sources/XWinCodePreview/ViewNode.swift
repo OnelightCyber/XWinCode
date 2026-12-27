@@ -1,6 +1,14 @@
 import ImageIO
 import UIKit
 
+enum PictureCache {
+    static let shared: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 192 * 1024 * 1024
+        return cache
+    }()
+}
+
 struct ViewNode: Identifiable {
     static let maxDepth = 64
 
@@ -20,6 +28,7 @@ struct Mod {
     let kind: String
     let fields: [String: JSONValue]
     let nodes: [ViewNode]
+    var extra: [ViewNode] = []
 }
 
 struct PickerOption: Identifiable {
@@ -47,6 +56,7 @@ extension ViewNode {
         for (index, item) in (object["mods"]?.array ?? []).enumerated() {
             guard let fields = item.object, let kind = fields["m"]?.string else { continue }
             var nodes: [ViewNode] = []
+            var extra: [ViewNode] = []
             if kind == "toolbar" {
                 for (slot, entry) in (fields["items"]?.array ?? []).prefix(32).enumerated() {
                     guard nested, let group = entry.object else { continue }
@@ -69,8 +79,9 @@ extension ViewNode {
             } else {
                 let source = kind == "tabItem" ? fields["label"] : fields["view"]
                 nodes = nested ? list(source, parent: id, slot: "m\(index).", depth: next) : []
+                extra = nested ? list(fields["message"] ?? fields["preview"], parent: id, slot: "x\(index).", depth: next) : []
             }
-            mods.append(Mod(kind: kind, fields: fields, nodes: nodes))
+            mods.append(Mod(kind: kind, fields: fields, nodes: nodes, extra: extra))
         }
         let options = type == "Picker" && nested ? pickerOptions(props["options"], parent: id, depth: next) : []
         let image = type == "Image" ? decodeImage(props) : nil
@@ -125,6 +136,9 @@ extension ViewNode {
 
     private static func decodeImage(_ props: [String: JSONValue]) -> UIImage? {
         guard let source = props["src"]?.string, !source.isEmpty else { return nil }
+        let scale = min(max(props["scale"]?.number ?? 1, 1), 4)
+        let key = "\(scale)|\(source)" as NSString
+        if let known = PictureCache.shared.object(forKey: key) { return known }
         var payload = Substring(source)
         if source.hasPrefix("data:") {
             guard let comma = source.firstIndex(of: ",") else { return nil }
@@ -139,8 +153,9 @@ extension ViewNode {
             kCGImageSourceThumbnailMaxPixelSize: 4096,
         ]
         guard let bitmap = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) else { return nil }
-        let scale = min(max(props["scale"]?.number ?? 1, 1), 4)
-        return UIImage(cgImage: bitmap, scale: CGFloat(scale), orientation: .up)
+        let picture = UIImage(cgImage: bitmap, scale: CGFloat(scale), orientation: .up)
+        PictureCache.shared.setObject(picture, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
+        return picture
     }
 }
 

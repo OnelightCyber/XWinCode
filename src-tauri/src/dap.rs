@@ -130,13 +130,22 @@ async fn kill(adapter: Option<Adapter>) {
 #[tauri::command]
 pub async fn dap_start(app: AppHandle, state: State<'_, DapState>, root: String) -> Result<DapStarted, String> {
     crate::trust::require(&app, &root)?;
-    kill(state.inner.lock().await.take()).await;
-    let adapter = env::which("lldb-dap").ok_or_else(|| t!("err.lldbMissing"))?;
+    close(&state).await;
     let info = project::inspect(Path::new(&root))?;
     let bin = bin_path(&root).await?;
     let program = pick_program(&bin, &info.name).ok_or_else(|| t!("err.noProgram"))?;
+    let session = open(&app, &state, &root).await?;
+    Ok(DapStarted { session, program: program.to_string_lossy().to_string() })
+}
+
+pub(crate) async fn close(state: &DapState) {
+    kill(state.inner.lock().await.take()).await;
+}
+
+pub(crate) async fn open(app: &AppHandle, state: &DapState, root: &str) -> Result<u64, String> {
+    let adapter = env::which("lldb-dap").ok_or_else(|| t!("err.lldbMissing"))?;
     let mut cmd = env::command(adapter);
-    cmd.current_dir(&root)
+    cmd.current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -146,8 +155,8 @@ pub async fn dap_start(app: AppHandle, state: State<'_, DapState>, root: String)
     let stdout = child.stdout.take().ok_or_else(|| t!("err.lldbLaunch", error = "stdout"))?;
     let session = state.next.fetch_add(1, Ordering::SeqCst) + 1;
     *state.inner.lock().await = Some(Adapter { session, stdin, child });
-    tauri::async_runtime::spawn(pump(app, stdout, session));
-    Ok(DapStarted { session, program: program.to_string_lossy().to_string() })
+    tauri::async_runtime::spawn(pump(app.clone(), stdout, session));
+    Ok(session)
 }
 
 #[tauri::command]

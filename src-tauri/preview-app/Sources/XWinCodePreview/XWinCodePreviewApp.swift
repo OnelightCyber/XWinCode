@@ -20,21 +20,25 @@ struct XWinCodePreviewApp: App {
 
 struct RootView: View {
     @ObservedObject var server: PreviewServer
+    @Namespace private var space
 
     var body: some View {
         let tree = server.connected ? server.tree : nil
         let scheme = tree == nil ? nil : server.scheme
         Group {
             if let tree {
-                NodeView(node: tree, depth: 0)
-                    .id("\(tree.id)#\(server.fontsVersion)")
-                    .dynamicTypeSize(server.typeSize ?? .large)
+                PresentHost(nodes: [tree], depth: 0) {
+                    NodeView(node: tree, depth: 0)
+                }
+                .id("\(tree.id)#\(server.fontsVersion)")
+                .dynamicTypeSize(server.typeSize ?? .large)
             } else {
                 WaitingView(connected: server.connected, problem: server.problem, paired: server.paired, wifiReady: server.wifiReady, unpair: server.unpair)
             }
         }
         .preferredColorScheme(scheme)
         .environment(\.previewEvents, server.events)
+        .environment(\.previewSpace, space)
         .environment(\.openURL, OpenURLAction { url in
             ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })

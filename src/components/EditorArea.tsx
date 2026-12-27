@@ -6,11 +6,11 @@ import { editorFontFamily } from "../lib/fonts";
 import { originalText, touchGitMarks } from "../lib/git";
 import { openExternal } from "../lib/links";
 import { lspStatus, onLspStatus, startLsp, type LspStatus } from "../lib/lsp";
-import { monaco } from "../lib/monaco";
+import { monaco } from "../lib/monacoSetup";
 import { askAboutSelection } from "../lib/ai";
 import { setMainEditor } from "../lib/editorRef";
 import { allDocs, getDoc, isDirty, setModelOptions } from "../lib/models";
-import { basename, dirname, isImagePath, relative, samePath } from "../lib/paths";
+import { basename, dirname, isCatalogPath, isVisualPath, relative, samePath } from "../lib/paths";
 import { historyTime, relativeTime } from "../lib/format";
 import { useStore, type CompareSource } from "../lib/store";
 import { addWatch, bpOptionsFor, breakpointsFor, currentLocation, setBpOptions, setBreakpointsFor, toggleBreakpoint, useDebug, type BpOptions } from "../lib/debugger";
@@ -19,6 +19,7 @@ import { KIND_BADGE, symbolAt, symbolsFor, type Sym } from "../lib/symbols";
 import type { Diagnostic } from "../lib/types";
 import { AppGlyph } from "./AppGlyph";
 import { FileIcon } from "./FileIcon";
+import { AssetView } from "./AssetView";
 import { ImageView } from "./ImageView";
 import { useMenu, type MenuEntry } from "./Menu";
 import { Resizer, usePanelSize } from "./Resizer";
@@ -320,7 +321,7 @@ function JumpBar() {
           </span>
         );
       })}
-      {!isImagePath(active) && <SymbolCrumb active={active} />}
+      {!isVisualPath(active) && <SymbolCrumb active={active} />}
       <span className="grow" />
       {e > 0 && (
         <span className="badge err">
@@ -510,13 +511,17 @@ function SplitToggle() {
   );
 }
 
+function Visual({ path }: { path: string }) {
+  return isCatalogPath(path) ? <AssetView path={path} /> : <ImageView path={path} />;
+}
+
 function SidePane({ path, options, share }: { path: string; options: EditorOptions; share: number }) {
   const project = useStore((s) => s.project);
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const shown = useRef(path);
   shown.current = path;
-  const image = isImagePath(path);
+  const image = isVisualPath(path);
   useStore((s) => s.dirtyTick);
 
   useEffect(() => {
@@ -572,7 +577,7 @@ function SidePane({ path, options, share }: { path: string; options: EditorOptio
       </div>
       <div className="split-host">
         <div ref={host} style={{ position: "absolute", inset: 0, visibility: image ? "hidden" : "visible" }} />
-        {image && <ImageView path={path} />}
+        {image && <Visual path={path} />}
       </div>
     </div>
   );
@@ -629,7 +634,7 @@ export function EditorArea() {
   const head = useStore((s) => s.git?.head ?? null);
   const comparing = !!compare && !!active && samePath(compare, active);
   const compareSource = useStore((s) => s.compareSource);
-  const image = !!active && isImagePath(active);
+  const image = !!active && isVisualPath(active);
   const reveal = useStore((s) => s.reveal);
   const diagnostics = useStore((s) => s.diagnostics);
   const settings = useStore((s) => s.settings);
@@ -992,7 +997,7 @@ export function EditorArea() {
           <div ref={host} style={{ position: "absolute", inset: 0, visibility: active && !comparing && !image ? "visible" : "hidden", opacity: comparing || image ? 0 : 1 }} />
           <div ref={diffHost} className="diff-host" style={{ display: comparing ? "block" : "none" }} />
           {comparing && compareSource && active && <HistoryBar path={active} source={compareSource} />}
-          {image && active && <ImageView path={active} />}
+          {image && active && <Visual path={active} />}
           {!active && <EmptyEditor />}
         </div>
         {side && (

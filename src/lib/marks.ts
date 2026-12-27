@@ -1,4 +1,5 @@
-import { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
+import { editorApi } from "./monaco";
 
 export type MarkKind = "mark" | "todo" | "fixme";
 
@@ -58,11 +59,11 @@ export function scanMarks(model: monaco.editor.ITextModel): CodeMark[] {
 
 export function markDecorations(marks: CodeMark[]): monaco.editor.IModelDeltaDecoration[] {
   return marks.map((m) => ({
-    range: new monaco.Range(m.line, m.column, m.line, m.column + m.length),
+    range: new editorApi.Range(m.line, m.column, m.line, m.column + m.length),
     options: {
       inlineClassName: `mk-kw mk-${m.kind}`,
-      stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-      overviewRuler: m.kind === "mark" ? undefined : { color: m.kind === "fixme" ? "#ff5f57" : "#e5b54a", position: monaco.editor.OverviewRulerLane.Right },
+      stickiness: editorApi.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+      overviewRuler: m.kind === "mark" ? undefined : { color: m.kind === "fixme" ? "#ff5f57" : "#e5b54a", position: editorApi.editor.OverviewRulerLane.Right },
     },
   }));
 }

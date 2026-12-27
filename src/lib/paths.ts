@@ -30,6 +30,14 @@ export function isImagePath(p: string): boolean {
   return /^(png|jpe?g|gif|webp|bmp|svg|ico)$/.test(extname(p));
 }
 
+export function isCatalogPath(p: string): boolean {
+  return extname(p) === "xcassets";
+}
+
+export function isVisualPath(p: string): boolean {
+  return isImagePath(p) || isCatalogPath(p);
+}
+
 export function samePath(a: string, b: string): boolean {
   return normalize(a).toLowerCase() === normalize(b).toLowerCase();
 }

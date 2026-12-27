@@ -76,7 +76,15 @@ enum Modifiers {
         case "animation":
             return AnyView(view.animation(Motion.animation(mod.fields["curve"]), value: mod.string("value") ?? ""))
         case "transition":
-            return AnyView(view.transition(Motion.transition(mod.string("kind"), edge: mod.string("edge"))))
+            let enter = Motion.transition(mod.string("kind"), edge: mod.string("edge"))
+            guard let leave = mod.string("leave") else { return AnyView(view.transition(enter)) }
+            return AnyView(view.transition(.asymmetric(insertion: enter, removal: Motion.transition(leave, edge: mod.string("leaveEdge")))))
+        case "symbolEffect":
+            return SymbolMotion.apply(mod, to: view)
+        case "content":
+            return SymbolMotion.content(mod.string("kind"), view)
+        case "match":
+            return AnyView(view.modifier(MatchMod(mod: mod)))
         case "offset":
             return AnyView(view.offset(x: mod.value("x"), y: mod.value("y")))
         case "rotation":
@@ -87,6 +95,9 @@ enum Modifiers {
             return AnyView(view.multilineTextAlignment(Layout.text(mod.string("value"))))
         case "lineLimit":
             let limit = mod.number("value").map { Int(min(max($0, 0), 10_000)) }
+            let least = mod.number("min").map { Int(min(max($0, 0), 10_000)) } ?? 0
+            if least > 0, let limit, limit >= least { return AnyView(view.lineLimit(least...limit)) }
+            if least > 0 { return AnyView(view.lineLimit(least...)) }
             return AnyView(view.lineLimit(limit.flatMap { $0 > 0 ? $0 : nil }))
         case "buttonStyle":
             return buttonStyle(mod.string("value"), view)
@@ -118,9 +129,32 @@ enum Modifiers {
             return textFieldStyle(mod.string("value"), view)
         case "onTap":
             guard let id = mod.string("event"), !id.isEmpty else { return view }
-            return AnyView(view.onTapGesture {
-                events.send(id, "tap", .null)
+            return AnyView(view.onTapGesture(count: Int(min(max(mod.number("count") ?? 1, 1), 5)), coordinateSpace: .local) { point in
+                events.send(id, "tap", .object(["x": .number(Double(point.x)), "y": .number(Double(point.y))]))
             })
+        case "gesture":
+            return AnyView(view.modifier(PreviewGesture(mod: mod)))
+        case "present":
+            guard mod.string("kind") == "popover" else { return view }
+            return AnyView(view.modifier(PopoverMod(mod: mod, depth: depth)))
+        case "menu":
+            let items = MenuItems(nodes: mod.nodes, depth: depth + 1)
+            if mod.extra.isEmpty {
+                return AnyView(view.contextMenu { items })
+            }
+            return AnyView(view.contextMenu { items } preview: { NodeList(nodes: mod.extra, depth: depth + 1) })
+        case "swipe":
+            guard mod.fields["remove"]?.bool != true else { return view }
+            return AnyView(view.swipeActions(edge: mod.string("edge") == "leading" ? .leading : .trailing, allowsFullSwipe: mod.fields["full"]?.bool ?? true) {
+                NodeList(nodes: mod.nodes, depth: depth + 1)
+            })
+        case "refresh":
+            return AnyView(view.refreshable {
+                if let id = mod.string("event"), !id.isEmpty { events.send(id, "tap", .null) }
+                try? await Task.sleep(for: .milliseconds(900))
+            })
+        case "select":
+            return AnyView(view.modifier(RowSelect(mod: mod)))
         case "toolbar":
             return toolbar(mod, view, depth: depth)
         case "inset":
@@ -136,11 +170,63 @@ enum Modifiers {
         case "badge":
             return AnyView(view.badge(Text(verbatim: mod.string("text") ?? "")))
         case "search":
-            return AnyView(view.searchable(text: .constant(""), prompt: Text(verbatim: mod.string("prompt") ?? "")))
+            return AnyView(view.modifier(SearchMod(mod: mod)))
         case "mask":
             return AnyView(view.mask {
                 NodeList(nodes: mod.nodes, depth: depth + 1)
             })
+        case "track":
+            return AnyView(view.tracking(mod.value("value")))
+        case "baseline":
+            return AnyView(view.baselineOffset(mod.value("value")))
+        case "digits":
+            return AnyView(view.monospacedDigit())
+        case "shrink":
+            return AnyView(view.minimumScaleFactor(min(max(mod.value("value", default: 1), 0.05), 1)))
+        case "fixed":
+            return AnyView(view.fixedSize(horizontal: mod.fields["x"]?.bool == true, vertical: mod.fields["y"]?.bool == true))
+        case "priority":
+            return AnyView(view.layoutPriority(mod.number("value") ?? 0))
+        case "z":
+            return AnyView(view.zIndex(mod.number("value") ?? 0))
+        case "blend":
+            return AnyView(view.blendMode(Blends.mode(mod.string("value"))))
+        case "multiply":
+            guard let color = Palette.color(mod.fields["color"]) else { return view }
+            return AnyView(view.colorMultiply(color))
+        case "redacted":
+            return AnyView(view.redacted(reason: .placeholder))
+        case "relative":
+            return relative(mod, view)
+        case "contentPad":
+            return AnyView(
+                view
+                    .contentMargins(.top, mod.value("top"), for: .scrollContent)
+                    .contentMargins(.bottom, mod.value("bottom"), for: .scrollContent)
+                    .contentMargins(.leading, mod.value("leading"), for: .scrollContent)
+                    .contentMargins(.trailing, mod.value("trailing"), for: .scrollContent)
+            )
+        case "listGap":
+            if let row = mod.number("row") {
+                return AnyView(view.listRowSpacing(CGFloat(max(row, 0))))
+            }
+            return AnyView(view.listSectionSpacing(CGFloat(max(mod.number("section") ?? 18, 0))))
+        case "prominent":
+            return AnyView(view.headerProminence(.increased))
+        case "borderShape":
+            return borderShape(mod, view)
+        case "toggleStyle":
+            return mod.string("value") == "button" ? AnyView(view.toggleStyle(.button)) : AnyView(view.toggleStyle(.switch))
+        case "labelsHidden":
+            return AnyView(view.labelsHidden())
+        case "symbolVariant":
+            return AnyView(view.symbolVariant(Blends.variant(mod.string("value"))))
+        case "bars":
+            var out = view
+            if mod.fields["nav"]?.bool == true { out = AnyView(out.toolbar(.hidden, for: .navigationBar)) }
+            if mod.fields["tab"]?.bool == true { out = AnyView(out.toolbar(.hidden, for: .tabBar)) }
+            if mod.fields["back"]?.bool == true { out = AnyView(out.navigationBarBackButtonHidden(true)) }
+            return out
         case "gridSpan":
             return AnyView(view.gridCellColumns(max(1, Int(min(mod.number("value") ?? 1, 64)))))
         case "scrollBg":
@@ -164,6 +250,38 @@ enum Modifiers {
         default:
             return view
         }
+    }
+
+    private static func borderShape(_ mod: Mod, _ view: AnyView) -> AnyView {
+        switch mod.string("value") {
+        case "capsule":
+            return AnyView(view.buttonBorderShape(.capsule))
+        case "circle":
+            return AnyView(view.buttonBorderShape(.circle))
+        case "roundedRectangle":
+            guard let radius = mod.number("radius") else { return AnyView(view.buttonBorderShape(.roundedRectangle)) }
+            return AnyView(view.buttonBorderShape(.roundedRectangle(radius: CGFloat(min(max(radius, 0), 1000)))))
+        default:
+            return view
+        }
+    }
+
+    private static func relative(_ mod: Mod, _ view: AnyView) -> AnyView {
+        func rule(_ key: String) -> (scale: CGFloat, plus: CGFloat)? {
+            guard let fields = mod.fields[key]?.object, let scale = fields["scale"]?.number else { return nil }
+            return (CGFloat(scale), CGFloat(fields["plus"]?.number ?? 0))
+        }
+        let across = rule("x")
+        let down = rule("y")
+        var axes: Axis.Set = []
+        if across != nil { axes.insert(.horizontal) }
+        if down != nil { axes.insert(.vertical) }
+        return AnyView(
+            view.containerRelativeFrame(axes, alignment: Layout.alignment(mod.string("alignment"))) { length, axis in
+                guard let rule = axis == .horizontal ? across : down else { return length }
+                return max(length * rule.scale + rule.plus, 0)
+            }
+        )
     }
 
     private static func toolbar(_ mod: Mod, _ view: AnyView, depth: Int) -> AnyView {
@@ -366,6 +484,45 @@ enum Modifiers {
         case "small": return .small
         case "large": return .large
         default: return .medium
+        }
+    }
+}
+
+enum Blends {
+    static func mode(_ name: String?) -> BlendMode {
+        switch name {
+        case "multiply": return .multiply
+        case "screen": return .screen
+        case "overlay": return .overlay
+        case "darken": return .darken
+        case "lighten": return .lighten
+        case "colorDodge": return .colorDodge
+        case "colorBurn": return .colorBurn
+        case "softLight": return .softLight
+        case "hardLight": return .hardLight
+        case "difference": return .difference
+        case "exclusion": return .exclusion
+        case "hue": return .hue
+        case "saturation": return .saturation
+        case "color": return .color
+        case "luminosity": return .luminosity
+        case "plusLighter": return .plusLighter
+        case "plusDarker": return .plusDarker
+        case "sourceAtop": return .sourceAtop
+        case "destinationOver": return .destinationOver
+        case "destinationOut": return .destinationOut
+        default: return .normal
+        }
+    }
+
+    static func variant(_ name: String?) -> SymbolVariants {
+        switch name {
+        case "fill": return .fill
+        case "circle": return .circle
+        case "square": return .square
+        case "slash": return .slash
+        case "rectangle": return .rectangle
+        default: return .none
         }
     }
 }

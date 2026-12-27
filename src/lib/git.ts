@@ -1,6 +1,7 @@
 import { lineChanges } from "./diff";
 import { api } from "./ipc";
-import { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
+import { editorApi } from "./monaco";
 import { allDocs, getDoc } from "./models";
 import type { GitStatus } from "./types";
 
@@ -50,11 +51,11 @@ async function paint(path: string) {
     const to = Math.min(last, Math.max(from, c.end));
     const style = c.kind === "del" && c.start === 0 ? "del-top" : c.kind;
     return {
-      range: new monaco.Range(from, 1, to, 1),
+      range: new editorApi.Range(from, 1, to, 1),
       options: {
         isWholeLine: true,
         linesDecorationsClassName: `git-mark git-${style}`,
-        overviewRuler: { color: COLORS[c.kind], position: monaco.editor.OverviewRulerLane.Left },
+        overviewRuler: { color: COLORS[c.kind], position: editorApi.editor.OverviewRulerLane.Left },
       },
     };
   });

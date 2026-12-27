@@ -1,4 +1,4 @@
-import { Bird, Braces, File, FileCode, FileCog, FileImage, FileText, Folder, FolderOpen, Package } from "lucide-react";
+import { Bird, Braces, File, FileCode, FileCog, FileImage, FileText, Folder, FolderOpen, Package, Palette } from "lucide-react";
 import { basename, extname } from "../lib/paths";
 
 interface Props {
@@ -9,6 +9,7 @@ interface Props {
 }
 
 export function FileIcon({ path, isDir, open, size = 15 }: Props) {
+  if (extname(path) === "xcassets") return <Palette size={size} className="fi" />;
   if (isDir) {
     return open ? (
       <FolderOpen size={size} className="fi fi-dir" />

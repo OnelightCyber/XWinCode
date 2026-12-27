@@ -1,5 +1,5 @@
 import { documentSymbols, lspStatus, type LspSymbol } from "./lsp";
-import type { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
 
 export type SymbolKind =
   | "class"

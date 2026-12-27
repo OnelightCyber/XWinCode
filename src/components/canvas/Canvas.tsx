@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ALargeSmall, BatteryFull, Camera, ChevronsUpDown, Circle, FoldHorizontal, Languages, LayoutGrid, ListTree, Maximize, MonitorSmartphone, Moon, MousePointer2, RefreshCw, RotateCcw, RotateCwSquare, Signal, Smartphone, Sun, Square, SunMoon, UnfoldHorizontal, Wifi, X, Zap } from "lucide-react";
+import { ALargeSmall, Camera, ChevronsUpDown, Circle, FoldHorizontal, Languages, LayoutGrid, ListTree, Maximize, MonitorSmartphone, Moon, MousePointer2, RefreshCw, RotateCcw, RotateCwSquare, Smartphone, Sun, Square, SunMoon, UnfoldHorizontal, X, Zap } from "lucide-react";
 import { locale, t, tn } from "../../i18n";
 import { takeScreenshot } from "../../lib/capture";
 import { api, errorMessage, on } from "../../lib/ipc";
+import type { AssetImage } from "../../lib/types";
 import { revealInExplorer } from "../../lib/links";
 import { getDoc } from "../../lib/models";
-import { monaco } from "../../lib/monaco";
+import { monaco } from "../../lib/monacoSetup";
 import { cssColor, setAccent } from "../../lib/preview/colors";
 import { setAssetColors } from "../../lib/preview/swiftui";
 import {
@@ -33,12 +34,20 @@ import { CanvasDock, type DockTab } from "./CanvasDock";
 import { mapModViews, modViews, type AnimCurve, type Issue, type PreviewEvent, type SrcRange, type ViewNode } from "../../lib/preview/types";
 import { basename } from "../../lib/paths";
 import { useStore } from "../../lib/store";
+import { openEye, type LookRequest, type LookResult } from "../../lib/canvasEye";
 import { Select } from "../Controls";
 import { useMenu, type MenuEntry } from "../Menu";
 import { selectView, useViewSelection } from "../../lib/preview/selection";
 import { curveCss, expands, Node, type RenderEnv } from "./PreviewRender";
+import { ScreenContext, type ScreenInfo } from "./PreviewLayers";
 import { PreviewBoundary } from "./PreviewBoundary";
-import "@fontsource-variable/inter";
+import { capture, loopTransitions, play, type Snapshot } from "./flip";
+import { canvasHost, nativeApi, type Picture } from "./host";
+import { measureRatio } from "./ratios";
+import { motionOff } from "./PreviewMotion";
+import { StatusIcons } from "./PreviewSymbol";
+import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/nunito";
 import "./canvas.css";
 
 let shared: { root: string; rt: Runtime; disk: Map<string, string>; stamps: Map<string, string> } | null = null;
@@ -48,6 +57,28 @@ function runtimeFor(root: string) {
   return shared;
 }
 
+const skipped = (f: string) => /[\\/](\.build|xtool|\.git)[\\/]/.test(f);
+
+async function readStrings(root: string, files: string[]): Promise<{ source: string; tables: StringTables }> {
+  const full = (rel: string) => (/^[A-Za-z]:\\/.test(rel) ? rel : `${root}\\${rel.replace(/\//g, "\\")}`);
+  const loc: { source: string; tables: StringTables } = { source: "en", tables: {} };
+  for (const rel of files.filter((f) => /\.xcstrings$/i.test(f) && !skipped(f)).slice(0, 8)) {
+    const text = await api.readTextFile(full(rel)).catch(() => null);
+    if (!text) continue;
+    const parsed = parseXcstrings(text);
+    loc.source = parsed.source;
+    for (const [code, table] of Object.entries(parsed.tables)) Object.assign((loc.tables[code] ??= {}), table);
+  }
+  for (const rel of files.filter((f) => /[^\\/]+\.lproj[\\/][^\\/]+\.strings$/i.test(f) && !skipped(f)).slice(0, 60)) {
+    const code = /([^\\/]+)\.lproj[\\/]/i.exec(rel)?.[1];
+    if (!code || code === "Base") continue;
+    const text = await api.readTextFile(full(rel)).catch(() => null);
+    if (text) Object.assign((loc.tables[code] ??= {}), parseStringsFile(text));
+  }
+  delete loc.tables[loc.source];
+  return loc;
+}
+
 async function reconcileSources(root: string): Promise<boolean> {
   const { disk, stamps } = runtimeFor(root);
   const list = await api.listSources(root).catch(() => null);
@@ -55,7 +86,7 @@ async function reconcileSources(root: string): Promise<boolean> {
   const seen = new Set<string>();
   let changed = false;
   await Promise.all(
-    list.slice(0, 400).map(async (source) => {
+    list.map(async (source) => {
       seen.add(source.path);
       if (stamps.get(source.path) === source.stamp && disk.has(source.path)) return;
       const text = await api.readTextFile(source.path).catch(() => null);
@@ -133,7 +164,9 @@ function appNotOpen(e: unknown): boolean {
   return code === "closed" || code === "noAnswer";
 }
 
-type Assets = Record<string, { url: string; scale: number; png?: string }>;
+type Assets = Record<string, Picture>;
+
+const MAX_PICTURES = 150;
 
 type Rgba = [number, number, number, number];
 
@@ -149,35 +182,6 @@ function fontsForPhone(list: FontAsset[]): FontAsset[] {
     budget -= f.data.length;
     return true;
   });
-}
-
-function component(v: unknown): number {
-  const s = String(v ?? "0").trim();
-  if (/^0x/i.test(s)) return parseInt(s, 16) / 255;
-  const n = Number(s);
-  if (!Number.isFinite(n)) return 0;
-  return s.includes(".") || n <= 1 ? n : n / 255;
-}
-
-function parseColorset(json: string): { light: Rgba; dark?: Rgba } | null {
-  let doc: { colors?: { color?: { components?: Record<string, unknown> }; appearances?: { appearance?: string; value?: string }[] }[] };
-  try {
-    doc = JSON.parse(json);
-  } catch {
-    return null;
-  }
-  let light: Rgba | undefined;
-  let dark: Rgba | undefined;
-  for (const entry of doc.colors ?? []) {
-    const c = entry.color?.components;
-    if (!c) continue;
-    const rgba: Rgba = c.white !== undefined ? [component(c.white), component(c.white), component(c.white), component(c.alpha ?? 1)] : [component(c.red), component(c.green), component(c.blue), component(c.alpha ?? 1)];
-    const isDark = (entry.appearances ?? []).some((a) => a.appearance === "luminosity" && a.value === "dark");
-    const isLight = (entry.appearances ?? []).some((a) => a.appearance === "luminosity" && a.value === "light");
-    if (isDark) dark = rgba;
-    else if (isLight || !light) light = rgba;
-  }
-  return light ? { light, dark } : null;
 }
 
 function fontNames(buf: ArrayBuffer): string[] {
@@ -272,6 +276,10 @@ function share(prev: ViewNode | null, next: ViewNode | null): ViewNode | null {
   return walk(next);
 }
 
+function animates(n: ViewNode | null): boolean {
+  return !!n && (!!n.mods?.some((m) => m.m === "animation") || !!n.children?.some(animates));
+}
+
 function treeIds(tree: ViewNode | null): Set<string> {
   const ids = new Set<string>();
   const walk = (n: ViewNode) => {
@@ -349,7 +357,7 @@ function withAssets(tree: ViewNode | null, assets: Assets): ViewNode | null {
     const url = asset ? (asset.png ?? asset.url) : undefined;
     if (asset && url && !url.startsWith("data:image/svg") && url.length <= budget) {
       budget -= url.length;
-      props = { ...props, src: url, scale: asset.png ? 3 : asset.scale };
+      props = { ...props, src: url, scale: asset.png ? 3 : asset.scale, template: props.template ?? asset.template };
     }
     const mods = n.mods?.map((m) => mapModViews(m, walk));
     return { ...n, props, children: n.children?.map(walk), label: n.label?.map(walk), mods, src: undefined };
@@ -362,6 +370,7 @@ function pickTarget(targets: { key: string; label: string }[], path: string, pre
   const file = path.split(/[\\/]/).pop()?.replace(/\.swift$/, "") ?? "";
   return (
     targets.find((t) => t.key.startsWith("preview:"))?.key ??
+    targets.find((t) => t.key.startsWith("widget:"))?.key ??
     targets.find((t) => t.key === `view:${file}`)?.key ??
     targets.find((t) => t.key.startsWith("view:"))?.key ??
     targets.find((t) => t.key.startsWith("provider:"))?.key ??
@@ -404,6 +413,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   const devices = useStore((s) => s.devices);
   const tabCount = useStore((s) => s.tabs.length);
   const trusted = useStore((s) => s.trusted);
+  const assetsTick = useStore((s) => s.assetsTick);
   const [deviceId, setDeviceId] = usePersisted("xwc.canvas.device", DEFAULT_DEVICE);
   const [schemePref, setSchemePref] = usePersisted<"auto" | "light" | "dark">("xwc.canvas.scheme", "auto");
   const [zoomPref, setZoomPref] = usePersisted<"fit" | "50" | "75" | "100">("xwc.canvas.zoom", "fit");
@@ -430,8 +440,12 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   langRef.current = activeLang;
   const [target, setTarget] = useState<string | null>(null);
   const [result, setResult] = useState<RenderResult | null>(null);
+  const resultRef = useRef(result);
+  resultRef.current = result;
   const [ready, setReady] = useState(false);
-  const [assets, setAssets] = useState<Assets>({});
+  const [catalog, setCatalog] = useState<Assets>({});
+  const [remote, setRemote] = useState<Assets>({});
+  const assets = useMemo<Assets>(() => ({ ...remote, ...catalog }), [remote, catalog]);
   const [accent, setAccentColor] = useState<{ light: Rgba; dark?: Rgba } | null>(null);
   const [appScheme, setAppScheme] = useState<"light" | "dark" | null>(null);
   const fonts = useRef<FontAsset[]>([]);
@@ -471,21 +485,10 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     void (async () => {
       const files = await api.listFiles(project.root).catch(() => [] as string[]);
       await reconcileSources(project.root);
-      const scaleOf = (f: string) => Number(/@([23])x\.[a-z]+$/i.exec(f)?.[1] ?? 1);
-      const rank = (f: string) => [2, 3, 1].indexOf(scaleOf(f));
       const full = (rel: string) => (/^[A-Za-z]:\\/.test(rel) ? rel : `${project.root}\\${rel.replace(/\//g, "\\")}`);
+      const catalogs = await api.assetCatalogs(project.root).catch(() => []);
       const colors: Record<string, { light: Rgba; dark?: Rgba }> = {};
-      await Promise.all(
-        files
-          .filter((f) => /\.colorset[\\/]Contents\.json$/i.test(f) && !/[\\/](\.build|xtool)[\\/]/.test(f))
-          .slice(0, 200)
-          .map(async (rel) => {
-            const name = /([^\\/]+)\.colorset[\\/]/.exec(rel)?.[1];
-            const text = name ? await api.readTextFile(full(rel)).catch(() => null) : null;
-            const color = text ? parseColorset(text) : null;
-            if (name && color) colors[name] = color;
-          }),
-      );
+      for (const c of catalogs.flatMap((k) => k.colors)) if (c.light && !colors[c.name]) colors[c.name] = { light: c.light, dark: c.dark ?? undefined };
       setAssetColors(colors);
       const accentAsset = colors.AccentColor ?? null;
       setAccent(accentAsset ? cssColor({ rgba: accentAsset.light }, false) ?? null : null, accentAsset ? cssColor({ rgba: accentAsset.dark ?? accentAsset.light }, false) : null);
@@ -523,51 +526,32 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         }),
       );
       fonts.current = loaded;
-      const skip = (f: string) => /[\\/](\.build|xtool|\.git)[\\/]/.test(f);
-      const loc: { source: string; tables: StringTables } = { source: "en", tables: {} };
-      for (const rel of files.filter((f) => /\.xcstrings$/i.test(f) && !skip(f)).slice(0, 8)) {
-        const text = await api.readTextFile(full(rel)).catch(() => null);
-        if (!text) continue;
-        const parsed = parseXcstrings(text);
-        loc.source = parsed.source;
-        for (const [code, table] of Object.entries(parsed.tables)) Object.assign((loc.tables[code] ??= {}), table);
-      }
-      for (const rel of files.filter((f) => /[^\\/]+\.lproj[\\/][^\\/]+\.strings$/i.test(f) && !skip(f)).slice(0, 60)) {
-        const code = /([^\\/]+)\.lproj[\\/]/i.exec(rel)?.[1];
-        if (!code || code === "Base") continue;
-        const text = await api.readTextFile(full(rel)).catch(() => null);
-        if (text) Object.assign((loc.tables[code] ??= {}), parseStringsFile(text));
-      }
-      delete loc.tables[loc.source];
+      const loc = await readStrings(project.root, files);
       if (!cancelled) setStrings(loc);
-      const images = files
-        .filter((f) => /\.imageset[\\/][^\\/]+\.(png|jpe?g|svg)$/i.test(f))
-        .sort((a, b) => rank(a) - rank(b))
-        .slice(0, 60);
-      const chosen = new Map<string, string>();
-      for (const rel of images) {
-        const name = /([^\\/]+)\.imageset[\\/]/.exec(rel)?.[1];
-        if (name && !chosen.has(name)) chosen.set(name, rel);
-      }
+      const sets = new Map<string, AssetImage>();
+      for (const image of catalogs.flatMap((k) => k.images)) if (image.pictures.length && !sets.has(image.name)) sets.set(image.name, image);
       const found: Assets = {};
       await Promise.all(
-        [...chosen].map(async ([name, rel]) => {
-          const fullPath = full(rel);
-          const url = await api.readImageDataUrl(fullPath).catch(() => null);
-          if (!url) return;
+        [...sets.values()].slice(0, MAX_PICTURES).map(async (image) => {
+          const usable = image.pictures.filter((x) => /\.(png|jpe?g|svg)$/i.test(x.path));
+          const best = [2, 3, 1].map((k) => usable.find((x) => x.scale === k)).find(Boolean);
+          const url = best ? await api.readImageDataUrl(best.path).catch(() => null) : null;
+          if (!best || !url) return;
           const svg = url.startsWith("data:image/svg");
-          found[name] = { url, scale: scaleOf(rel), png: svg ? await rasterize(url, 3) : undefined };
+          await measureRatio(image.name, url);
+          found[image.name] = { url, scale: best.scale, png: svg ? await rasterize(url, 3) : undefined, template: image.template };
         }),
       );
       if (!cancelled) {
-        setAssets(found);
+        setCatalog(found);
+        rt.bundle = new Set(files.filter((f) => !skipped(f)).map((f) => (f.split(/[\\/]/).pop() ?? f).toLowerCase()));
         setReady(true);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [project.root, disk]);
+  }, [project.root, disk, rt, assetsTick]);
 
   const sources = useCallback(() => {
     const list: { path: string; src: string }[] = [];
@@ -618,6 +602,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       const fresh = run(p.device, p.dark, key, p.landscape, p.typeSize);
       const entries = rt.stateEntries();
       setStateList((old) => (sameEntries(old, entries) ? old : entries));
+      if (fresh.waiting && lastGood.current) return { ...fresh, tree: lastGood.current };
       const r = { ...fresh, tree: share(lastGood.current, fresh.tree) };
       if (r.tree) lastGood.current = r.tree;
       prevIds.current = treeIds(r.tree);
@@ -633,6 +618,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
   const settle = useRef(false);
   const settleTimer = useRef(0);
   const motionUntil = useRef(0);
+  const shots = useRef<{ taken: Snapshot; curve: AnimCurve | null } | null>(null);
   const runRender = useRef<() => void>(() => undefined);
   runRender.current = () => {
     if (!ready) return;
@@ -650,6 +636,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       const targets = rt.targets(path);
       const key = pickTarget(targets, path, target);
       if (key !== target) setTarget(key);
+      if (renderedKey.current !== null && renderedKey.current !== key) rt.halt();
       renderedKey.current = key;
       variantSpecs.current = specsFor(variantMode, key, targets, device, dark, landscape, typeSize);
       if (!key) {
@@ -691,12 +678,19 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     if (!ready) return;
     let cancelled = false;
     void reconcileSources(project.root).then((changed) => {
-      if (changed && !cancelled) scheduleRender(0);
+      if ((rt.forgetResources() || changed) && !cancelled) scheduleRender(0);
     });
+    void api
+      .listFiles(project.root)
+      .then((files) => readStrings(project.root, files))
+      .then((loc) => {
+        if (!cancelled) setStrings((old) => (JSON.stringify(old) === JSON.stringify(loc) ? old : loc));
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [fsTick, ready, project.root, scheduleRender]);
+  }, [fsTick, ready, project.root, rt, scheduleRender]);
 
   useEffect(() => {
     const doc = getDoc(path);
@@ -729,8 +723,11 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       const key = renderedKey.current;
       if (!key) return;
       const before = prevIds.current;
+      const old = lastGood.current;
+      const taken = !motionOff() && (animation || animates(old)) ? capture(stage.current) : null;
       const r = renderAll(key);
       const after = treeIds(r.tree);
+      shots.current = taken && r.tree !== old ? { taken, curve: animation ?? null } : null;
       if (animation) {
         const entering = new Set([...after].filter((id) => !before.has(id)));
         setMotion({ curve: animation, entering, nonce: Date.now() });
@@ -740,6 +737,39 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     },
     [renderAll, sendLive],
   );
+
+  useLayoutEffect(() => {
+    const shot = shots.current;
+    shots.current = null;
+    const el = stage.current;
+    if (!el || motionOff()) return;
+    if (shot) {
+      const { duration, easing } = curveCss(shot.curve ?? { kind: "default" });
+      play(shot.taken, { duration, easing, delay: shot.curve?.delay ?? 0 }, !!shot.curve);
+      if (shot.curve) loopTransitions(el, shot.curve);
+    }
+    for (const node of el.querySelectorAll<HTMLElement>("[data-loop]")) loopTransitions(node, JSON.parse(node.dataset.loop!) as AnimCurve);
+  }, [result, variantResults, motion]);
+
+  const wakeRef = useRef<() => void>(() => undefined);
+  wakeRef.current = () => rerenderNow(rt.takeAnimation());
+  useEffect(() => {
+    if (!trusted) return;
+    let frame = 0;
+    rt.host = canvasHost(project.root, (name, picture) => setRemote((old) => ({ ...old, [name]: picture })));
+    rt.onWake = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        wakeRef.current();
+      });
+    };
+    return () => {
+      cancelAnimationFrame(frame);
+      rt.onWake = null;
+      rt.host = null;
+    };
+  }, [rt, project.root, trusted]);
 
   const dispatch = useCallback(
     (ev: PreviewEvent) => {
@@ -760,9 +790,9 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       motionUntil.current = 0;
       return;
     }
-    const { duration } = curveCss(motion.curve);
-    motionUntil.current = performance.now() + duration * 1000 + 120;
-    const timer = window.setTimeout(() => setMotion(null), duration * 1000 + 120);
+    const span = (curveCss(motion.curve).duration + (motion.curve.delay ?? 0)) * 1000 + 120;
+    motionUntil.current = performance.now() + span;
+    const timer = window.setTimeout(() => setMotion(null), span);
     return () => window.clearTimeout(timer);
   }, [motion]);
 
@@ -842,6 +872,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         return;
       }
       if (msg.type === "hello") {
+        if (Number(msg.version ?? 1) < 2) useStore.getState().toast("info", t("canvas.liveOld"));
         const phoneFonts = fontsForPhone(fonts.current);
         if (phoneFonts.length) void api.previewSend(JSON.stringify({ type: "fonts", fonts: phoneFonts })).catch(() => undefined);
         const machine = typeof msg.machine === "string" ? msg.machine : null;
@@ -1168,6 +1199,13 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     if (useStore.getState().task?.status === "running") waitForApp(10 * 60 * 1000);
   };
 
+  const reload = () => {
+    rt.resetState();
+    rt.forgetWeb();
+    setRemote((old) => Object.fromEntries(Object.entries(old).filter(([name]) => !/^remote:https?:/i.test(name))));
+    rerenderNow();
+  };
+
   const targets = useMemo(() => (ready ? rt.targets(path) : []), [ready, rt, path, result]);
   const mirroring = mirror === "on" || mirror === "starting";
   const mirrorDevice = (iphone?.productType ? deviceForMachine(iphone.productType, 0, 0) : undefined) ?? baseDevice;
@@ -1234,6 +1272,61 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       ],
     });
   };
+  const looking = useRef<(request: LookRequest) => Promise<LookResult>>(() => Promise.reject(new Error("closed")));
+  looking.current = async (request) => {
+    if (!trusted) throw new Error("The project is in restricted mode, so the Canvas shows nothing.");
+    if (mirroring) throw new Error("The Canvas shows the screen of the user's iPhone, which is never shared with the assistant. The user can close the iPhone screen to go back to the preview.");
+    if (useStore.getState().sheet) throw new Error("A window covers the Canvas. Try again when the user closes it.");
+    await reconcileSources(project.root);
+    const loc = await readStrings(project.root, await api.listFiles(project.root).catch(() => []));
+    const codes = Object.keys(loc.tables);
+    if (request.language && request.language !== loc.source && !codes.includes(request.language)) throw new Error(`No translation for ${request.language}. Found: ${[loc.source, ...codes].join(", ")}.`);
+    setStrings((old) => (JSON.stringify(old) === JSON.stringify(loc) ? old : loc));
+    rt.setFiles(sourcesRef.current());
+    const choices = rt.targets(path);
+    const wanted = request.view?.trim().toLowerCase();
+    const hit = wanted ? (choices.find((c) => c.label.toLowerCase() === wanted) ?? choices.find((c) => c.label.toLowerCase().includes(wanted))) : undefined;
+    if (wanted && !hit) throw new Error(`No view named ${request.view} in this file. Found: ${choices.map((c) => c.label).join(", ") || "none"}.`);
+    const before = { schemePref, zoomPref, selectMode, variantMode, lang };
+    if (request.dark !== undefined) setSchemePref(request.dark ? "dark" : "light");
+    if (request.language !== undefined) setLang(request.language === loc.source ? "" : request.language);
+    setZoomPref("fit");
+    setSelectMode(false);
+    setVariantMode("off");
+    if (hit) setTarget(hit.key);
+    scheduleRender(0);
+    const restore = () => {
+      setSchemePref(before.schemePref);
+      setLang(before.lang);
+      setZoomPref(before.zoomPref);
+      setSelectMode(before.selectMode);
+      setVariantMode(before.variantMode);
+    };
+    for (let i = 0; i < 12; i++) {
+      await new Promise((done) => window.setTimeout(done, 250));
+      if (i >= 4 && !resultRef.current?.waiting) break;
+    }
+    const screen = stage.current?.querySelector<HTMLElement>(".pv-screen");
+    const now = resultRef.current;
+    if (!screen || !now?.tree || now.errors.length) {
+      restore();
+      const first = now?.errors[0];
+      throw new Error(first ? `The Canvas cannot draw this view. ${first.line > 0 ? `Line ${first.line}: ` : ""}${first.message}` : "This file has no view to show.");
+    }
+    const area = screen.getBoundingClientRect();
+    return {
+      area,
+      zoom: area.width / Math.max(1, screen.offsetWidth),
+      shown: choices.find((c) => c.key === renderedKey.current)?.label ?? "view",
+      device: device.name,
+      dark: screen.dataset.dark === "1",
+      views: choices.map((c) => c.label),
+      languages: codes.length ? [loc.source, ...codes] : [],
+      problems: now.issues.filter((i) => !i.message.startsWith("~")).map((i) => `${i.line > 0 ? `line ${i.line}: ` : ""}${i.kind === "error" ? i.message : i.kind === "skipped" ? `skipped ${i.message}` : `not supported by the Canvas: ${i.message.replace(/^\?/, "")}`}`).slice(0, 20),
+      restore,
+    };
+  };
+  useEffect(() => (ready ? openEye(path, (request) => looking.current(request)) : undefined), [ready, path]);
   const perf = result ? estimatePerf(device, result.stats) : null;
   const simulated = (result?.notes ?? []).filter((n) => n.startsWith("~")).map((n) => n.slice(1));
   const error = result?.errors[0];
@@ -1272,6 +1365,8 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
     },
     [rt, scheduleRender],
   );
+  const arrange = useCallback<NonNullable<RenderEnv["arrange"]>>((key, proposal, gauge) => rt.arrange(key, proposal, gauge), [rt]);
+  const native = useMemo(() => nativeApi(project.root), [project.root]);
   const env = useMemo<RenderEnv>(
     () => ({
       dark: effectiveDark,
@@ -1288,8 +1383,10 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
       dispatch,
       entering,
       measure,
+      arrange,
+      native,
     }),
-    [effectiveDark, accent, assets, dispatch, entering, measure, device],
+    [effectiveDark, accent, assets, dispatch, entering, measure, arrange, device, native],
   );
   const variantEnvs = useMemo(
     () =>
@@ -1349,7 +1446,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         >
           {zoomPref === "fit" ? <Maximize size={14} /> : `${zoomPref}%`}
         </button>
-        <button className="icon-btn" title={t("canvas.reset")} onClick={() => (rt.resetState(), rerenderNow())}>
+        <button className="icon-btn" title={t("canvas.reset")} onClick={reload}>
           <RotateCcw size={14} />
         </button>
         <button className="icon-btn" title={t("canvas.close")} onClick={onClose}>
@@ -1507,7 +1604,7 @@ export default function Canvas({ path, onClose }: { path: string; onClose: () =>
         </PreviewBoundary>
       </div>
       {dockOpen && trusted && ready && (
-        <CanvasDock tab={dockTab} onTab={setDockTab} onClose={() => setDockOpen(false)} tree={tree} picked={picked} onPick={pickNode} stage={stage.current} entries={stateList} onSet={setStateValue} />
+        <CanvasDock tab={dockTab} onTab={setDockTab} onClose={() => setDockOpen(false)} tree={tree} picked={picked} onPick={pickNode} stage={stage.current} entries={stateList} onSet={setStateValue} onReload={reload} />
       )}
       <div className="canvas-foot">
         {error && (
@@ -1722,6 +1819,11 @@ function DevicePicker({ device, owned, onChange }: { device: DeviceSpec; owned: 
 
 function DeviceFrame({ device, screen, typeSize, dark, background, motion, bare, children }: { device: DeviceSpec; screen: Screen; typeSize: string; dark: boolean; background: string; motion?: AnimCurve | null; bare?: boolean; children: React.ReactNode }) {
   const anim = motion ? curveCss(motion) : null;
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const info = useMemo<ScreenInfo>(
+    () => ({ el: layer, width: screen.width, height: screen.height, top: screen.top, bottom: screen.bottom, ipad: !!screen.ipad, watch: !!screen.watch, landscape: !!screen.landscape }),
+    [layer, screen.width, screen.height, screen.top, screen.bottom, screen.ipad, screen.watch, screen.landscape],
+  );
   const fg = dark ? "#fff" : "#000";
   const home = device.cutout === "none" && !screen.ipad && !screen.watch;
   const statusPad = screen.ipad ? "0 22px" : home ? "0 8px" : "0 30px";
@@ -1731,10 +1833,12 @@ function DeviceFrame({ device, screen, typeSize, dark, background, motion, bare,
     <div className={classes} style={{ borderRadius: screen.watch ? device.radius + 14 : home ? 54 : device.radius + (screen.ipad ? 18 : 12) }}>
       <div
         className={`pv-screen${anim ? " pv-animating" : ""}`}
+        data-dark={dark ? "1" : "0"}
         style={
           {
             "--pv-anim-dur": anim ? `${anim.duration}s` : undefined,
             "--pv-anim-ease": anim?.easing,
+            "--pv-anim-delay": motion?.delay ? `${motion.delay}s` : undefined,
             width: screen.width,
             height: screen.height,
             borderRadius: device.radius,
@@ -1762,9 +1866,7 @@ function DeviceFrame({ device, screen, typeSize, dark, background, motion, bare,
               9:41{screen.ipad && <span className="pv-date">Mon Jun 9</span>}
             </span>
             <span className="pv-status-icons" style={{ paddingTop: lift }}>
-              <Signal size={screen.ipad ? 13 : 16} strokeWidth={2.6} />
-              <Wifi size={screen.ipad ? 13 : 16} strokeWidth={2.6} />
-              <BatteryFull size={screen.ipad ? 18 : 22} strokeWidth={1.8} />
+              <StatusIcons small={screen.ipad} />
             </span>
           </div>
         )}
@@ -1773,9 +1875,10 @@ function DeviceFrame({ device, screen, typeSize, dark, background, motion, bare,
         {device.cutout === "hole" && <div className="pv-hole" />}
         {!bare && (
           <div className="pv-safe" style={{ padding: `${screen.top}px ${screen.right}px ${screen.bottom}px ${screen.left}px` }}>
-            {children}
+            <ScreenContext.Provider value={info}>{children}</ScreenContext.Provider>
           </div>
         )}
+        {!bare && <div className="pv-layer" ref={setLayer} />}
         {!bare && (screen.bottom > 0 || screen.ipad) && !screen.watch && <div className="pv-home" style={{ background: fg, width: screen.ipad ? 200 : screen.landscape ? 220 : 140, marginLeft: screen.ipad ? -100 : screen.landscape ? -110 : -70 }} />}
       </div>
     </div>

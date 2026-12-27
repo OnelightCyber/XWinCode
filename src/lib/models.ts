@@ -1,4 +1,5 @@
-import { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
+import { editorApi } from "./monaco";
 import { languageFor } from "./paths";
 
 interface Doc {
@@ -30,8 +31,8 @@ export function getDoc(path: string): Doc | undefined {
 export function createDoc(path: string, content: string): Doc {
   const existing = getDoc(path);
   if (existing) return existing;
-  const uri = monaco.Uri.file(path);
-  const model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(content, languageFor(path), uri);
+  const uri = editorApi.Uri.file(path);
+  const model = editorApi.editor.getModel(uri) ?? editorApi.editor.createModel(content, languageFor(path), uri);
   model.updateOptions(modelOptions);
   const doc: Doc = { path, model, savedVersion: model.getAlternativeVersionId(), disk: content, viewState: null };
   docs.set(key(path), doc);

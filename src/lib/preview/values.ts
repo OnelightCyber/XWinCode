@@ -8,6 +8,7 @@ export class Dbl {
 export interface EvArg {
   label: string | null;
   value: V;
+  slot?: Slot;
 }
 
 export interface Slot {
@@ -23,7 +24,7 @@ export type V =
   | Dbl
   | V[]
   | { t: "dict"; m: Map<string, [V, V]> }
-  | { t: "tuple"; items: V[]; labels: (string | null)[] }
+  | { t: "tuple"; items: V[]; labels: (string | null)[]; made?: boolean }
   | { t: "range"; lo: number; hi: number; closed?: boolean }
   | { t: "sym"; name: string; type?: string; args?: EvArg[] }
   | { t: "color"; spec: ColorSpec }
@@ -38,7 +39,7 @@ export type V =
   | { t: "date"; ms: number }
   | { t: "keypath"; path: string[] }
   | { t: "opaque"; name: string; view?: boolean }
-  | { t: "host"; kind: string; get: (name: string) => V | undefined; call: (name: string, args: EvArg[], trailing: V[]) => V | undefined; copy?: () => V; data?: unknown };
+  | { t: "host"; kind: string; get: (name: string) => V | undefined; call: (name: string, args: EvArg[], trailing: V[]) => V | undefined; copy?: () => V; key?: () => string; data?: unknown };
 
 export type Obj<T extends string> = Extract<V, { t: T }>;
 
@@ -134,6 +135,15 @@ export function keyOf(v: V): string {
       return `g:${v.lo}${v.closed ? "..." : "..<"}${v.hi}`;
     case "date":
       return `d:${v.ms}`;
+    case "keypath":
+      return `k:${v.path.join(".")}`;
+    case "color":
+    case "font":
+      return `${v.t}:${JSON.stringify(v.spec)}`;
+    case "dict":
+      return `m:{${[...v.m].map(([k, [, x]]) => `${k}=${keyOf(x)}`).join(",")}}`;
+    case "host":
+      return `h:${v.kind}:${v.key?.() ?? ""}`;
     default:
       return `x:${v.t}`;
   }
@@ -238,5 +248,10 @@ export function coerce(v: V, type: string | null): V {
   const t = type.replace(/[\s?!]/g, "");
   if (/^(Double|CGFloat|Float|Float\d+|TimeInterval)$/.test(t) && typeof v === "number") return new Dbl(v);
   if (/^(Int|Int\d+|UInt\d*)$/.test(t) && v instanceof Dbl) return Math.trunc(v.v);
+  if (t === "Date" && v !== null && isT(v, "sym")) {
+    if (v.name === "now") return { t: "date", ms: Date.now() };
+    if (v.name === "distantPast") return { t: "date", ms: Date.UTC(1, 0, 1) };
+    if (v.name === "distantFuture") return { t: "date", ms: Date.UTC(4001, 0, 1) };
+  }
   return v;
 }

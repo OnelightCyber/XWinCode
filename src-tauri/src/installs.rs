@@ -5,6 +5,7 @@ use plist::Value;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::clock::rfc3339;
 use crate::diagnostics::wsl_to_windows;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,10 +39,6 @@ fn store(app: &AppHandle, records: &[InstallRecord]) -> Result<(), String> {
     std::fs::write(store_path(app)?, json).map_err(|e| e.to_string())
 }
 
-fn rfc3339(t: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()
-}
-
 fn profile_plist(bytes: &[u8]) -> Option<plist::Dictionary> {
     let text = String::from_utf8_lossy(bytes);
     let start = text.find("<?xml")?;
@@ -70,7 +67,7 @@ pub fn read_app_bundle(app_dir: &Path) -> Result<AppBundleInfo, String> {
     Ok(AppBundleInfo { bundle_id, name, expires_at })
 }
 
-fn newest_app(root: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_app(root: &Path) -> Option<PathBuf> {
     std::fs::read_dir(root.join("xtool"))
         .ok()?
         .flatten()

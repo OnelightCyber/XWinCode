@@ -1,9 +1,14 @@
 #[macro_use]
 mod i18n;
 mod ai;
+mod assets;
 mod bridge;
 mod builder;
+mod catalogs;
+mod canvas;
+mod clone;
 mod capture;
+mod clock;
 mod dap;
 mod device;
 mod diagnostics;
@@ -12,9 +17,13 @@ mod fsops;
 mod git;
 mod history;
 mod packages;
+mod pbx;
+mod phonedebug;
 mod idevice;
 mod installs;
 mod lsp;
+mod macros;
+mod media;
 mod preview;
 mod process;
 mod projcfg;
@@ -24,8 +33,11 @@ mod sealed;
 mod settings;
 mod toolchain;
 mod trust;
+mod webpage;
 mod window_fx;
 mod wsl;
+mod widget;
+mod xcode;
 
 pub fn usbmux_stdio() -> i32 {
     bridge::usbmux_stdio()
@@ -50,6 +62,9 @@ fn is_app_url(url: &tauri::Url) -> bool {
 fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard")
         .on_navigation(|webview, url| {
+            if webview.label().starts_with(webpage::PREFIX) {
+                return webpage::allowed(url);
+            }
             if is_app_url(url) {
                 return true;
             }
@@ -83,6 +98,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(navigation_guard())
+        .manage(clone::CloneState::default())
         .manage(process::TaskManager::default())
         .manage(pty::PtyState::default())
         .manage(lsp::LspState::default())
@@ -91,6 +107,14 @@ pub fn run() {
         .manage(dap::DapState::default())
         .manage(capture::CaptureState::default())
         .manage(ai::AiState::default())
+        .manage(media::MediaState::default())
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            let allowed = context.webview_label() == "main";
+            tauri::async_runtime::spawn(async move {
+                responder.respond(if allowed { media::serve(app, request).await } else { media::refused() });
+            });
+        })
         .setup(|app| {
             use tauri::Manager;
             #[cfg(desktop)]
@@ -110,6 +134,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             i18n::set_language,
+            clone::clone_read,
+            clone::clone_start,
+            clone::clone_cancel,
+            xcode::find_projects,
+            xcode::xcode_inspect,
+            widget::widget_add,
+            xcode::xcode_import,
             fsops::read_dir,
             fsops::read_text_file,
             fsops::write_text_file,
@@ -152,6 +183,10 @@ pub fn run() {
             projcfg::write_project_config,
             projcfg::set_project_icon,
             projcfg::read_image_data_url,
+            assets::asset_catalogs,
+            assets::asset_create,
+            assets::asset_color,
+            assets::asset_image,
             trust::project_trusted,
             trust::trust_project,
             settings::get_settings,
@@ -192,10 +227,20 @@ pub fn run() {
             preview::preview_connect,
             preview::preview_send,
             preview::preview_disconnect,
+            canvas::canvas_fetch,
+            canvas::canvas_resource,
+            media::canvas_media,
+            media::canvas_tile,
+            webpage::canvas_web_open,
+            webpage::canvas_web_load,
+            webpage::canvas_web_size,
+            webpage::canvas_web_input,
+            webpage::canvas_web_close,
             capture::iphone_screenshot,
             capture::mirror_start,
             capture::mirror_stop,
             dap::dap_start,
+            phonedebug::dap_start_phone,
             dap::dap_send,
             dap::dap_stop,
             ai::ai_keys,
@@ -204,13 +249,16 @@ pub fn run() {
             ai::ai_send,
             ai::ai_cancel,
             ai::ai_reset,
+            ai::ai_answer,
+            webpage::canvas_shot,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start XWinCode")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                shutdown(app);
-            }
+        .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => webpage::close_all(app),
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Resized(_), .. } if label == "main" => window_fx::rest(app),
+            tauri::RunEvent::Exit => shutdown(app),
+            _ => {}
         });
 }
 

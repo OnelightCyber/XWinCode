@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { MousePointer2 } from "lucide-react";
 import { t } from "../../i18n";
 import { getDoc } from "../../lib/models";
-import { monaco } from "../../lib/monaco";
+import { editorApi } from "../../lib/monaco";
 import { argOf, parseChain, setModifier, textLiteral } from "../../lib/preview/edit";
 import { selectView, useViewSelection, type ViewSelection } from "../../lib/preview/selection";
 import { useStore } from "../../lib/store";
@@ -39,7 +39,7 @@ function replace(sel: ViewSelection, start: number, end: number, text: string) {
   const m = doc.model;
   const s = m.getPositionAt(start);
   const e = m.getPositionAt(end);
-  m.pushEditOperations([], [{ range: new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column), text }], () => null);
+  m.pushEditOperations([], [{ range: new editorApi.Range(s.lineNumber, s.column, e.lineNumber, e.column), text }], () => null);
   selectView({ ...sel, b: sel.b + text.length - (end - start) });
 }
 

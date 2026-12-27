@@ -372,17 +372,27 @@ function waitTask(): Promise<TaskStatus> {
   });
 }
 
+function phone(): string | null {
+  const { project, destination } = useStore.getState();
+  return project?.kind === "iosApp" && destination.kind === "device" ? destination.udid : null;
+}
+
 export function canDebug(): boolean {
   const kind = useStore.getState().project?.kind;
-  return !!kind && kind !== "iosApp" && kind !== "library";
+  return !!kind && kind !== "library" && (kind !== "iosApp" || !!phone());
 }
 
 export async function startDebugging() {
   const store = useStore.getState();
   const project = store.project;
-  if (!project || get().status !== "off" || !canDebug()) return;
+  if (!project || get().status !== "off") return;
+  if (!canDebug()) {
+    if (project.kind === "iosApp") store.toast("info", t("err.runNeedsDevice"));
+    return;
+  }
+  const udid = phone();
   set({ status: "building" });
-  await store.build("build");
+  await store.build(udid ? "run" : "build");
   const result = useStore.getState().task?.status === "running" ? await waitTask() : useStore.getState().task?.status;
   if (result !== "succeeded") {
     set({ status: "off" });
@@ -390,7 +400,7 @@ export async function startDebugging() {
   }
   set({ status: "starting" });
   try {
-    const started = await api.dapStart(project.root);
+    const started = udid ? await api.dapStartPhone(project.root, udid) : { ...(await api.dapStart(project.root)), commands: null };
     session = started.session;
     seq = 0;
     pending = new Map();
@@ -399,7 +409,7 @@ export async function startDebugging() {
     const ready = new Promise<void>((resolve) => (initialized = resolve));
     await send("initialize", { clientID: "xwincode", clientName: "XWinCode", adapterID: "lldb-dap", linesStartAt1: true, columnsStartAt1: true, pathFormat: "path", supportsVariableType: true });
     log("system", `▸ ${new Date().toLocaleTimeString()} — ${t("debug.started", { name: project.name })}`);
-    const launched = send("launch", { program: started.program, cwd: project.root, args: [], stopOnEntry: false });
+    const launched = send("launch", started.commands ? { launchCommands: started.commands, stopOnEntry: false, timeout: 60 } : { program: started.program, cwd: project.root, args: [], stopOnEntry: false });
     await ready;
     for (const path of Object.keys(get().breakpoints)) await sendBreakpoints(path).catch(() => undefined);
     await send("configurationDone");
@@ -415,7 +425,7 @@ export async function startDebugging() {
 }
 
 export async function runOrDebug() {
-  if (canDebug() && hasBreakpoints()) return startDebugging();
+  if (canDebug() && !phone() && hasBreakpoints()) return startDebugging();
   return useStore.getState().build("run");
 }
 

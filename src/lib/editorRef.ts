@@ -1,4 +1,4 @@
-import type { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
 
 let current: monaco.editor.ICodeEditor | null = null;
 

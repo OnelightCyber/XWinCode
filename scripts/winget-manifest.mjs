@@ -79,7 +79,7 @@ License: GPL-3.0-or-later
 LicenseUrl: ${repo}/blob/main/LICENSE
 Copyright: Copyright (c) 2026 OnelightCyber
 ShortDescription: Xcode for Windows. Write, build, preview and debug Swift on Windows, and build, sign and install iPhone apps.
-Description: XWinCode is a free and open-source Swift IDE for Windows. It edits, builds, runs and debugs Swift programs with the official toolchain, previews SwiftUI views live on 35 iPhone and iPad models and on a real iPhone, and builds, signs and installs iPhone apps through xtool in WSL, without a Mac.
+Description: XWinCode is a free and open-source Swift IDE for Windows. It edits, builds, runs and debugs Swift programs with the official toolchain, previews SwiftUI views live on 43 iPhone, iPad and Apple Watch models and on a real iPhone, and builds, signs and installs iPhone apps through xtool in WSL, without a Mac.
 Moniker: xwincode
 Tags:
 - swift

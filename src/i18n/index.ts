@@ -1,12 +1,5 @@
 import { create } from "zustand";
 import en from "./locales/en.json";
-import fr from "./locales/fr.json";
-import es from "./locales/es.json";
-import de from "./locales/de.json";
-import pt from "./locales/pt.json";
-import it from "./locales/it.json";
-import zh from "./locales/zh.json";
-import ja from "./locales/ja.json";
 
 export type Dict = typeof en;
 export type TKey = keyof Dict;
@@ -25,8 +18,17 @@ export const LANGUAGES = [
 
 export type Lang = (typeof LANGUAGES)[number]["code"];
 
-const DICTS: Record<Lang, Partial<Dict>> = { en, fr, es, de, pt, it, zh, ja };
+const FILES: Record<Exclude<Lang, "en">, () => Promise<{ default: Partial<Dict> }>> = {
+  fr: () => import("./locales/fr.json"),
+  es: () => import("./locales/es.json"),
+  de: () => import("./locales/de.json"),
+  pt: () => import("./locales/pt.json"),
+  it: () => import("./locales/it.json"),
+  zh: () => import("./locales/zh.json"),
+  ja: () => import("./locales/ja.json"),
+};
 
+let wanted: Lang = "en";
 let lang: Lang = "en";
 let dict: Partial<Dict> = en;
 let plurals = new Intl.PluralRules("en-US");
@@ -34,7 +36,7 @@ let plurals = new Intl.PluralRules("en-US");
 export const useLanguage = create<{ lang: Lang }>(() => ({ lang: "en" }));
 
 function isLang(code: string): code is Lang {
-  return code in DICTS;
+  return LANGUAGES.some((l) => l.code === code);
 }
 
 export function resolveLanguage(preference: string | undefined): Lang {
@@ -46,9 +48,12 @@ export function resolveLanguage(preference: string | undefined): Lang {
   return "en";
 }
 
-export function setLanguage(code: Lang) {
+export async function setLanguage(code: Lang) {
+  wanted = code;
+  const next = code === "en" ? en : await FILES[code]().then((m) => m.default, () => null);
+  if (!next || wanted !== code) return;
   lang = code;
-  dict = DICTS[code];
+  dict = next;
   plurals = new Intl.PluralRules(locale());
   document.documentElement.lang = code;
   useLanguage.setState({ lang: code });

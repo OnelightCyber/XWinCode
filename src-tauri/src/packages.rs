@@ -109,13 +109,13 @@ fn code_mask(src: &str) -> Vec<bool> {
     mask
 }
 
-struct Source<'a> {
-    text: &'a str,
+pub(crate) struct Source<'a> {
+    pub(crate) text: &'a str,
     mask: Vec<bool>,
 }
 
 impl<'a> Source<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(crate) fn new(text: &'a str) -> Self {
         Self { text, mask: code_mask(text) }
     }
 
@@ -123,7 +123,7 @@ impl<'a> Source<'a> {
         self.mask.get(i).copied().unwrap_or(false)
     }
 
-    fn closing(&self, open: usize) -> Option<usize> {
+    pub(crate) fn closing(&self, open: usize) -> Option<usize> {
         let b = self.text.as_bytes();
         let mut depth = 0i32;
         for (i, &c) in b.iter().enumerate().skip(open) {
@@ -144,7 +144,7 @@ impl<'a> Source<'a> {
         None
     }
 
-    fn calls(&self, name: &str, from: usize, to: usize) -> Vec<(usize, usize, usize)> {
+    pub(crate) fn calls(&self, name: &str, from: usize, to: usize) -> Vec<(usize, usize, usize)> {
         let needle = format!("{name}(");
         let mut out = Vec::new();
         let mut at = from;
@@ -168,7 +168,7 @@ impl<'a> Source<'a> {
         out
     }
 
-    fn label(&self, open: usize, close: usize, label: &str) -> Option<usize> {
+    pub(crate) fn label(&self, open: usize, close: usize, label: &str) -> Option<usize> {
         let b = self.text.as_bytes();
         let mut depth = 0i32;
         let mut i = open + 1;
@@ -213,16 +213,16 @@ impl<'a> Source<'a> {
         Some((self.text[start + 1..i].to_string(), start, i + 1))
     }
 
-    fn arg(&self, open: usize, close: usize, label: &str) -> Option<String> {
+    pub(crate) fn arg(&self, open: usize, close: usize, label: &str) -> Option<String> {
         let at = self.label(open, close, label)?;
         self.string_after(at, label).map(|(v, _, _)| v)
     }
 
-    fn package_call(&self) -> Option<(usize, usize)> {
+    pub(crate) fn package_call(&self) -> Option<(usize, usize)> {
         self.calls("Package", 0, self.text.len()).first().map(|&(_, open, close)| (open, close))
     }
 
-    fn indent_at(&self, pos: usize) -> String {
+    pub(crate) fn indent_at(&self, pos: usize) -> String {
         let line_start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
         self.text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect()
     }
@@ -317,7 +317,7 @@ fn manifest_deps(text: &str) -> (Vec<PackageDep>, Vec<String>) {
     (deps, names)
 }
 
-fn resolved_pins(text: &str) -> Vec<PackageDep> {
+pub fn resolved_pins(text: &str) -> Vec<PackageDep> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else {
         return Vec::new();
     };
@@ -416,7 +416,7 @@ fn package_line(req: &AddPackage) -> Result<String, String> {
     Ok(format!(".package(url: \"{url}\", {tail})"))
 }
 
-fn insert_item(text: &str, src: &Source, bracket: usize, end: usize, item: &str, base: &str) -> String {
+pub(crate) fn insert_item(text: &str, src: &Source, bracket: usize, end: usize, item: &str, base: &str) -> String {
     let inner = &text[bracket + 1..end];
     let unit = "    ";
     if inner.trim().is_empty() {
@@ -550,7 +550,7 @@ pub fn suggested_product(url: &str) -> String {
     base.split(['-', '_']).filter(|p| !p.is_empty()).map(capitalized).collect()
 }
 
-fn write_manifest(app: &AppHandle, root: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_manifest(app: &AppHandle, root: &Path, text: &str) -> Result<(), String> {
     let path = root.join(MANIFEST);
     crate::history::record(app, &path, text);
     std::fs::write(&path, text).map_err(|e| e.to_string())

@@ -1,6 +1,7 @@
 import { APP_VERSION } from "./format";
 import { t } from "../i18n";
-import { monaco } from "./monaco";
+import type { monaco } from "./monacoSetup";
+import { editorApi, loadEditor } from "./monaco";
 import { api, errorMessage, isTauri, on } from "./ipc";
 import type { ProjectInfo } from "./types";
 
@@ -46,16 +47,16 @@ const REINIT_ID = "xwc-reinit";
 const TEXT_KEYS = new Set(["text", "newText", "insertText", "value", "label", "detail", "documentation", "message"]);
 
 function rootUri(root: string) {
-  return monaco.Uri.file(root).toString();
+  return editorApi.Uri.file(root).toString();
 }
 
 function fixOutgoingUri(u: string): string {
   const lower = u.toLowerCase();
-  for (const m of monaco.editor.getModels()) {
+  for (const m of editorApi.editor.getModels()) {
     if (m.uri.toString(true).toLowerCase() === lower || m.uri.toString().toLowerCase() === lower) return m.uri.toString();
   }
   try {
-    return monaco.Uri.parse(u).toString();
+    return editorApi.Uri.parse(u).toString();
   } catch {
     return u;
   }
@@ -63,7 +64,7 @@ function fixOutgoingUri(u: string): string {
 
 function normalizeIncomingUri(u: string): string {
   try {
-    return monaco.Uri.parse(u).toString(true);
+    return editorApi.Uri.parse(u).toString(true);
   } catch {
     return u;
   }
@@ -72,7 +73,7 @@ function normalizeIncomingUri(u: string): string {
 function hasModel(uri: unknown): boolean {
   if (typeof uri !== "string") return false;
   const wanted = uri.toLowerCase();
-  return monaco.editor.getModels().some((model) => model.uri.toString(true).toLowerCase() === wanted);
+  return editorApi.editor.getModels().some((model) => model.uri.toString(true).toLowerCase() === wanted);
 }
 
 function mapUris(v: any, f: (s: string) => string, key?: string): any {
@@ -242,7 +243,7 @@ class TauriTransport {
 
   private async finishRestart() {
     await api.lspSend(JSON.stringify({ jsonrpc: "2.0", method: "initialized", params: {} })).catch(() => undefined);
-    for (const model of monaco.editor.getModels()) {
+    for (const model of editorApi.editor.getModels()) {
       const uri = model.uri.toString();
       if (!SUPPORTED.test(uri) || this.opened.has(uri)) continue;
       this.opened.add(uri);
@@ -289,10 +290,10 @@ export async function startLsp(project: ProjectInfo, detail?: string) {
   setStatus({ state: "starting", detail });
   transportRef?.hold();
   try {
-    const info = await api.lspStart(project.root);
+    const [info] = await Promise.all([api.lspStart(project.root), loadEditor()]);
     if (!transportRef) {
       const transport = new TauriTransport(project.root);
-      client = new monaco.lsp.MonacoLspClient(transport as never);
+      client = new editorApi.lsp.MonacoLspClient(transport as never);
     } else {
       transportRef.restart(project.root);
     }
@@ -326,7 +327,7 @@ export async function formatModel(model: monaco.editor.ITextModel, options: { ta
   model.pushEditOperations(
     [],
     edits.map((e) => ({
-      range: new monaco.Range(e.range.start.line + 1, e.range.start.character + 1, e.range.end.line + 1, e.range.end.character + 1),
+      range: new editorApi.Range(e.range.start.line + 1, e.range.start.character + 1, e.range.end.line + 1, e.range.end.character + 1),
       text: e.newText,
     })),
     () => null,

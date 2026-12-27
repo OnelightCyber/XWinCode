@@ -1,11 +1,23 @@
 import type { AnimCurve, ColorSpec, FontSpec, GradientSpec, Length, Mod, ShapeSpec, TextStyle, ViewNode, Weight } from "./types";
 import { pointOf, radians } from "./geometry";
+import { gestureParts, pressPart, type GestureHost, type GesturePart, type GestureSample } from "./gestures";
 
 type Rgba = [number, number, number, number];
 let assetColors: Record<string, { light: Rgba; dark?: Rgba }> = {};
 
 export function setAssetColors(colors: Record<string, { light: Rgba; dark?: Rgba }>) {
   assetColors = colors;
+}
+
+export const SPRINGS = new Set(["spring", "interactiveSpring", "interpolatingSpring", "bouncy", "snappy", "smooth", "default"]);
+
+function transitionOf(v: V | undefined): { kind: string; edge?: string } {
+  if (v === undefined || !isT(v, "sym")) return { kind: "opacity" };
+  const args = v.args ?? [];
+  const edge = arg(args, "edge") ?? arg(args, "from");
+  const mixed = arg(args, "combined");
+  if (v.name === "opacity" && mixed !== undefined && isT(mixed, "sym")) return transitionOf(arg(mixed.args ?? [], "with"));
+  return { kind: v.name, edge: edge !== undefined && isT(edge, "sym") ? edge.name : undefined };
 }
 
 export function animCurve(v: V | undefined): AnimCurve | null {
@@ -15,14 +27,29 @@ export function animCurve(v: V | undefined): AnimCurve | null {
     const args = v.args ?? [];
     const duration = arg(args, "duration") ?? arg(args, "response");
     const bounce = arg(args, "bounce") ?? arg(args, "extraBounce");
-    return { kind: v.name, duration: duration === undefined ? undefined : num(duration), bounce: bounce === undefined ? undefined : num(bounce) };
+    const chained = (name: string) => {
+      const step = arg(args, name);
+      return step !== undefined && isT(step, "sym") ? (step.args ?? []) : undefined;
+    };
+    const forever = chained("repeatForever");
+    const count = chained("repeatCount");
+    const wait = chained("delay");
+    const speed = num(chained("speed")?.[0]?.value ?? 1) || 1;
+    const out: AnimCurve = { kind: v.name, duration: duration === undefined ? undefined : num(duration) / speed, bounce: bounce === undefined ? undefined : num(bounce) };
+    if (duration === undefined && speed !== 1) out.duration = (SPRINGS.has(v.name) ? 0.5 : 0.35) / speed;
+    if (wait) out.delay = num(wait[0]?.value ?? 0);
+    if (forever || count) {
+      out.repeat = forever ? -1 : Math.max(1, num(count![0]?.value ?? 1));
+      out.reverse = arg(forever ?? count!, "autoreverses") !== false;
+    }
+    return out;
   }
   return { kind: "default" };
 }
-import { Dbl, describe, isNum, isT, jsonOf, nodesOf, num, rangeEnd, type EvArg, type V } from "./values";
+import { Dbl, describe, equals, isNum, keyOf, isT, jsonOf, nodesOf, num, rangeEnd, type EvArg, type V } from "./values";
 
 export type Handler =
-  | { kind: "tap"; run: () => void }
+  | { kind: "tap"; run: (at?: unknown) => void }
   | { kind: "set"; run: (value: unknown) => void }
   | { kind: "step"; inc: () => void; dec: () => void };
 
@@ -35,9 +62,26 @@ export interface Ctx {
   watch?: boolean;
   note(feature: string): void;
   format(v: V, style: V | undefined): string;
+  present(kind: string, fn: V | undefined, args: V[], close: () => void, bye?: V): ViewNode[];
+  row(item: V, index: number, base: string, id: V | undefined, fn: V | undefined): ViewNode[];
+  rowBase(): string;
+  update: GestureHost["update"];
+  editing(): boolean;
+  editToggle(): () => void;
+  choose(selected: () => boolean, clear: () => void): void;
+  failure(v: V): string;
 }
 
 export const HANDLER = Symbol("handler");
+export const ROW = Symbol("row");
+export const TAG = Symbol("tag");
+
+type Tagged = ViewNode & { [ROW]?: { value: V; index: number }; [TAG]?: V };
+
+export function tagOf(n: ViewNode): V | undefined {
+  const t = n as Tagged;
+  return t[TAG] !== undefined ? t[TAG] : t[ROW]?.value;
+}
 
 type WithHandler = { [HANDLER]?: Handler };
 
@@ -69,6 +113,9 @@ const WEIGHTS = new Set<Weight>(["ultraLight", "thin", "light", "regular", "medi
 const COLORS = new Set([
   "primary",
   "secondary",
+  "tertiary",
+  "quaternary",
+  "quinary",
   "red",
   "orange",
   "yellow",
@@ -118,6 +165,12 @@ function hexRgba(hex: string, alpha = 1): [number, number, number, number] {
 export function namedColor(name: string, scheme: "light" | "dark"): ColorSpec | null {
   if (name === "tint" || name === "accent") return { name: "accentColor" };
   if (COLORS.has(name)) return { name };
+  const layer = /^background\.(secondary|tertiary|quaternary)$/.exec(name);
+  if (layer) return { name: layer[1] === "secondary" ? "secondarySystemBackground" : "tertiarySystemBackground" };
+  if (name === "fill" || name === "fill.secondary") return { name: "systemFill" };
+  if (name === "background") return { name: "systemBackground" };
+  const deep = /^(?:foreground|tint)?\.?(secondary|tertiary|quaternary)$/.exec(name);
+  if (deep) return { name: deep[1] };
   if (name === "systemGray6") return { name: "secondarySystemBackground" };
   if (name === "systemGray") return { name: "gray" };
   if (SYSTEM_GRAYS[name]) return { rgba: hexRgba(SYSTEM_GRAYS[name][scheme === "dark" ? 1 : 0]) };
@@ -169,7 +222,7 @@ const UNIT_POINTS: Record<string, [number, number]> = {
   zero: [0, 0],
 };
 
-function unitPoint(v: V | undefined): [number, number] | undefined {
+export function unitPoint(v: V | undefined): [number, number] | undefined {
   if (v === undefined || v === null) return undefined;
   if (isT(v, "sym")) {
     if (UNIT_POINTS[v.name]) return UNIT_POINTS[v.name];
@@ -421,7 +474,7 @@ function node(type: string, props: Record<string, unknown> = {}, extra: Partial<
   return { id: "", type, props, ...extra };
 }
 
-function bindingOf(v: V | undefined): Extract<V, { t: "binding" }> | null {
+export function bindingOf(v: V | undefined): Extract<V, { t: "binding" }> | null {
   return isT(v ?? null, "binding") ? (v as Extract<V, { t: "binding" }>) : null;
 }
 
@@ -435,23 +488,17 @@ function rangeOf(v: V | undefined): { min: number; max: number } | null {
 
 const SHAPES = new Set(["Rectangle", "RoundedRectangle", "Circle", "Capsule", "Ellipse", "UnevenRoundedRectangle", "ContainerRelativeShape"]);
 
-const PASSTHROUGH = new Set(["Group", "AnyView", "ViewThatFits", "VStackLayout", "HStackLayout", "ZStackLayout", "GlassEffectContainer", "TabSection", "EquatableView", "PhaseAnimator", "KeyframeAnimator"]);
+const PASSTHROUGH = new Set(["Group", "AnyView", "ViewThatFits", "GlassEffectContainer", "TabSection", "EquatableView", "PhaseAnimator", "KeyframeAnimator"]);
 
 const UNSUPPORTED: Record<string, string> = {
-  Map: "map",
-  MapReader: "map",
-  VideoPlayer: "video",
-  WebView: "web",
   SceneView: "model",
   SpriteView: "model",
   RealityView: "model",
   Model3D: "model",
-  PhotosPicker: "picker",
   CameraView: "camera",
   SignInWithAppleButton: "button",
   PasteButton: "button",
   MultiDatePicker: "picker",
-  Table: "table",
   StoreView: "store",
   SubscriptionStoreView: "store",
   ProductView: "store",
@@ -554,7 +601,11 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
   const labeled = (label: string) => args.find((a) => a.label === label)?.value;
   if (PASSTHROUGH.has(name)) {
     if (name === "AnyView" || name === "EquatableView") return nodesOf(first ?? labeled("content") ?? null) ?? content();
-    if (name === "ViewThatFits") return content().slice(0, 1);
+    if (name === "ViewThatFits") {
+      const choices = flattenGroups(content());
+      const axes = labeled("in");
+      return choices.length < 2 ? choices : [node("ViewThatFits", { axes: axes !== undefined && isT(axes, "sym") ? axes.name : "both" }, { children: choices })];
+    }
     if (name === "PhaseAnimator" || name === "KeyframeAnimator") {
       const phases = Array.isArray(first) ? first : [];
       const start = labeled("initialValue") ?? phases[0] ?? null;
@@ -601,8 +652,9 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
     case "ToolbarSpacer":
       return [node("ToolbarItem", { placement: symName(labeled("placement"), "automatic") }, { children: [node("Spacer")] })];
     case "EditButton":
+      return [attach(node("Button", { title: ctx.editing() ? "Done" : "Edit" }), { kind: "tap", run: ctx.editToggle() })];
     case "RenameButton":
-      return [node("Button", { title: name === "EditButton" ? "Edit" : "Rename" })];
+      return [node("Button", { title: "Rename" })];
     case "Chart": {
       const marks = first !== undefined && first !== null && trailing[0] !== undefined ? forEachRows(first, trailing[0], ctx) : content();
       return [node("Chart", {}, { children: flattenGroups(marks).filter((m) => m.type === "Mark") })];
@@ -650,6 +702,13 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
         delete props.title;
       }
       if (ctx.watch && name === "Button") props.watchWide = true;
+      if (name === "Menu") {
+        const items = ctx.build(labeled("content") ?? trailing[0]);
+        const menu = node("Button", { ...props, menu: true }, { ...(label ? { label } : {}), children: items });
+        const primary = labeled("primaryAction");
+        if (primary !== undefined) attach(menu, { kind: "tap", run: () => void ctx.call(primary, []) });
+        return [menu];
+      }
       const n = node("Button", props, label ? { label } : {});
       const fn = name === "Button" ? (titleArg !== undefined || labeled("action") !== undefined ? (labeled("action") ?? trailing[0]) : action) : undefined;
       if (fn !== undefined && (isT(fn, "closure") || isT(fn, "fn"))) attach(n, { kind: "tap", run: () => void ctx.call(fn, []) });
@@ -702,6 +761,8 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
       const b = bindingOf(labeled("text") ?? labeled("value"));
       const type = name === "TextEditor" ? "TextField" : name;
       const n = node(type, { text: b ? describe(b.get()) : "", placeholder: text(first ?? "") });
+      if (name === "TextEditor") n.props.editor = true;
+      else if (symName(labeled("axis"), "") === "vertical") n.props.vertical = true;
       if (b) {
         const numeric = isNum(b.get());
         attach(n, {
@@ -720,8 +781,9 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
       const items = ctx.build(trailing[0] ?? labeled("content"));
       const options = flattenGroups(items).map((item) => {
         const tagMod = item.mods?.find((m) => m.m === "tag") as Extract<Mod, { m: "tag" }> | undefined;
+        const row = tagOf(item);
         const mods = item.mods?.filter((m) => m.m !== "tag");
-        return { tag: tagMod?.value ?? null, label: [{ ...item, mods }] };
+        return { tag: tagMod?.value ?? (row === undefined ? null : jsonOf(row)), label: [{ ...item, mods }] };
       });
       const current = b ? jsonOf(b.get()) : null;
       const n = node("Picker", { title: text(first ?? ""), selection: current, options });
@@ -730,15 +792,25 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
         attach(n, {
           kind: "set",
           run: (v) => {
-            const source = items.find((it) => (it.mods?.find((m) => m.m === "tag") as Extract<Mod, { m: "tag" }> | undefined)?.value === v);
-            const raw = source ? (source as ViewNode & { __tag?: V }).__tag : undefined;
+            const source = flattenGroups(items).find((it) => (it.mods?.find((m) => m.m === "tag") as Extract<Mod, { m: "tag" }> | undefined)?.value === v);
+            const raw = source ? (source as Tagged)[TAG] : undefined;
             b.set(raw !== undefined ? raw : isNum(original) ? retype(original, Number(v)) : (v as V));
           },
         });
       }
       return [n];
     }
-    case "DatePicker":
+    case "DatePicker": {
+      const selection = bindingOf(labeled("selection"))?.get();
+      const parts = JSON.stringify(labeled("displayedComponents") ?? null);
+      const day = !/hourAndMinute|hourMinute/.test(parts) || /"date"/.test(parts);
+      const hour = parts === "null" || /hourAndMinute|hourMinute/.test(parts);
+      const part = (label: string, name: string) => ({ label, value: { t: "sym" as const, name } });
+      const shown = (date: string, time: string) => (selection !== undefined && selection !== null && isT(selection, "date") ? ctx.format(selection, { t: "sym", name: "__parts", args: [part("date", date), part("time", time)] }) : date === "omitted" ? "9:41 AM" : "Jan 1, 2026");
+      const pill = (value: string) => node("Text", { text: value }, { mods: [{ m: "padding", top: 6, leading: 11, bottom: 6, trailing: 11 }, { m: "background", color: { name: "systemFill", opacity: 0.6 }, shape: { shape: "capsule" } }] });
+      const title = first !== undefined ? [node("Text", { text: text(first) })] : ctx.build(trailing[0] ?? labeled("label"));
+      return [node("HStack", { alignment: "center", spacing: 6 }, { children: [...title, node("Spacer"), ...(day ? [pill(shown("abbreviated", "omitted"))] : []), ...(hour ? [pill(shown("omitted", "shortened"))] : [])] })];
+    }
     case "ColorPicker": {
       const selection = bindingOf(labeled("selection"))?.get();
       const shown = name === "ColorPicker" ? "●" : selection !== undefined && selection !== null && isT(selection, "date") ? ctx.format(selection, { t: "sym", name: "__parts", args: [{ label: "date", value: { t: "sym", name: "abbreviated" } }, { label: "time", value: { t: "sym", name: "omitted" } }] }) : "1 Jan 2026";
@@ -782,14 +854,12 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
     }
     case "List":
     case "Form": {
-      if (first !== undefined && (trailing[0] !== undefined || labeled("rowContent") !== undefined) && !isT(first, "binding")) {
-        const rows = forEachRows(first, trailing[0] ?? labeled("rowContent"), ctx);
-        return [node(name, {}, { children: rows })];
-      }
-      if (isT(first ?? null, "binding") && trailing[0] !== undefined) {
-        return [node(name, {}, { children: forEachRows(first as V, trailing[0], ctx) })];
-      }
-      return [node(name, {}, { children: content() })];
+      const rowFn = trailing[0] ?? labeled("rowContent");
+      const listed = first !== undefined && rowFn !== undefined;
+      const rows = listed ? forEachRows(first as V, rowFn, ctx, labeled("id")) : content();
+      const selection = bindingOf(labeled("selection"));
+      const children = selection ? selectable(rows, selection, ctx) : rows;
+      return [node(name, ctx.editing() ? { editing: true } : {}, { children })];
     }
     case "Section": {
       const headerFn = labeled("header");
@@ -806,44 +876,34 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
       void named;
       return [node("Section", props, { children: ctx.build(trailing[0] ?? labeled("content")), ...(label ? { label } : {}) })];
     }
-    case "NavigationStack":
-    case "NavigationView":
-      return [node("NavigationStack", {}, { children: content() })];
-    case "NavigationSplitView": {
-      const sidebar = ctx.build(trailing[0] ?? labeled("sidebar"));
-      if (!ctx.wide) return [node("NavigationStack", {}, { children: sidebar })];
-      const detail = ctx.build(labeled("detail"));
-      const middle = ctx.build(labeled("content"));
-      const columns = [node("NavigationStack", { column: "sidebar" }, { children: sidebar })];
-      if (middle.length) columns.push(node("NavigationStack", { column: "content" }, { children: middle }));
-      columns.push(node("NavigationStack", { column: "detail" }, { children: detail }));
-      return [node("SplitView", {}, { children: columns })];
+    case "TabView": {
+      const tabs = flattenGroups(content());
+      const selection = bindingOf(labeled("selection"));
+      if (!selection) return [node("TabView", {}, { children: tabs })];
+      const current = selection.get();
+      const index = tabs.findIndex((tab) => {
+        const value = tagOf(tab);
+        return value !== undefined && equals(value, current);
+      });
+      return [
+        attach(node("TabView", { selected: Math.max(0, index) }, { children: tabs }), {
+          kind: "set",
+          run: (v) => {
+            const tab = tabs[Number(v)];
+            const value = tab ? tagOf(tab) : undefined;
+            if (value !== undefined) selection.set(value);
+          },
+        }),
+      ];
     }
-    case "NavigationLink": {
-      const dest = labeled("destination");
-      const destNodes = dest === undefined ? [] : isT(dest, "closure") ? ctx.build(dest) : (nodesOf(dest) ?? []);
-      let label: ViewNode[] | undefined;
-      const props: Record<string, unknown> = {};
-      if (first !== undefined && !isT(first, "closure") && labeled("value") === undefined) props.title = text(first);
-      if (dest !== undefined) {
-        if (props.title === undefined && trailing[0] !== undefined) label = ctx.build(trailing[0]);
-      } else if (trailing.length >= 2) {
-        destNodes.push(...ctx.build(trailing[0]));
-        label = ctx.build(trailing[1]);
-      } else if (trailing[0] !== undefined) {
-        if (props.title !== undefined) destNodes.push(...ctx.build(trailing[0]));
-        else label = ctx.build(trailing[0]);
-      }
-      if (labeled("label") !== undefined) label = ctx.build(labeled("label"));
-      return [node("NavigationLink", props, { children: destNodes, ...(label ? { label } : {}) })];
-    }
-    case "TabView":
-      return [node("TabView", {}, { children: content() })];
     case "Tab": {
-      const title = text(first ?? "");
-      const system = labeled("systemImage");
+      const role = symName(labeled("role"), "");
+      const title = first === undefined && role === "search" ? "Search" : text(first ?? "");
+      const system = labeled("systemImage") ?? (role === "search" ? "magnifyingglass" : undefined);
       const body = content();
-      const tab = node("Group", {}, { children: body, mods: [{ m: "tabItem", label: [node("Label", { title, system: system === undefined ? undefined : describe(system) })] }] });
+      const tab: Tagged = node("Group", role ? { role } : {}, { children: body, mods: [{ m: "tabItem", label: [node("Label", { title, system: system === undefined ? undefined : describe(system) })] }] });
+      const value = labeled("value");
+      if (value !== undefined) tab[TAG] = value;
       return [tab];
     }
     case "DisclosureGroup":
@@ -883,7 +943,7 @@ export function makeView(name: string, args: EvArg[], trailing: V[], ctx: Ctx): 
   return null;
 }
 
-function flattenGroups(nodes: ViewNode[]): ViewNode[] {
+export function flattenGroups(nodes: ViewNode[]): ViewNode[] {
   return nodes.flatMap((n) => (n.type === "Group" && !n.mods?.length ? flattenGroups(n.children ?? []) : [n]));
 }
 
@@ -891,12 +951,145 @@ export function retype(original: V, value: number): V {
   return original instanceof Dbl ? new Dbl(value) : Math.round(value);
 }
 
-export function forEachRows(data: V, fn: V | undefined, ctx: Ctx): ViewNode[] {
+export function forEachRows(data: V, fn: V | undefined, ctx: Ctx, id?: V): ViewNode[] {
   const out: ViewNode[] = [];
   const items = sequence(data);
-  for (const item of items.slice(0, 500)) out.push(...ctx.build(fn, [item]));
+  const base = ctx.rowBase();
+  items.slice(0, 500).forEach((item, index) => {
+    for (const n of ctx.row(item, index, base, id, fn)) out.push(n);
+  });
   if (items.length > 500) ctx.note("ForEach: first 500 rows");
   return out;
+}
+
+export function rowNode(n: ViewNode, value: V, index: number): ViewNode {
+  const out: Tagged = { ...n };
+  out[ROW] = { value, index };
+  return out;
+}
+
+export const KEY = Symbol("key");
+
+export function keyedNode(n: ViewNode, key: string): ViewNode {
+  return { ...n, [KEY]: key } as ViewNode;
+}
+
+export const keyOfNode = (n: ViewNode): string | undefined => (n as { [KEY]?: string })[KEY];
+
+function eachRow(nodes: ViewNode[], change: (n: ViewNode) => ViewNode): ViewNode[] {
+  return nodes.map((n) => ((n.type === "Section" || n.type === "Group") && tagOf(n) === undefined ? { ...n, children: eachRow(n.children ?? [], change) } : change(n)));
+}
+
+function selectable(rows: ViewNode[], selection: Extract<V, { t: "binding" }>, ctx: Ctx): ViewNode[] {
+  const current = selection.get();
+  const many = Array.isArray(current);
+  const editing = ctx.editing();
+  ctx.choose(
+    () => {
+      const now = selection.get();
+      return Array.isArray(now) ? now.length > 0 : now !== null;
+    },
+    () => selection.set(many ? [] : null),
+  );
+  return eachRow(rows, (n) => {
+    const value = tagOf(n);
+    if (value === undefined) return n;
+    const on = many ? current.some((x) => equals(x, value)) : current !== null && equals(current, value);
+    const mod = attach(
+      { m: "select" as const, event: "", on },
+      {
+        kind: "tap",
+        run: () => {
+          const now = selection.get();
+          if (!Array.isArray(now)) selection.set(value);
+          else if (!editing) selection.set([value]);
+          else selection.set(now.some((x) => equals(x, value)) ? now.filter((x) => !equals(x, value)) : [...now, value]);
+        },
+      },
+    );
+    return { ...n, mods: [...(n.mods ?? []), mod] };
+  });
+}
+
+function closing(n: ViewNode, close: () => void): ViewNode {
+  if (n.type === "Button") {
+    const inner = handlerOf(n);
+    return attach(
+      { ...n },
+      {
+        kind: "tap",
+        run: () => {
+          if (inner?.kind === "tap") inner.run();
+          close();
+        },
+      },
+    );
+  }
+  return n.children?.length ? { ...n, children: n.children.map((c) => closing(c, close)) } : n;
+}
+
+function legacyButton(v: V | undefined, ctx: Ctx): ViewNode | null {
+  if (v === undefined || v === null || !isT(v, "sym")) return null;
+  const args = v.args ?? [];
+  const label = args.find((a) => a.label === null)?.value;
+  const action = args.find((a) => a.label === "action" || a.label === "trailing")?.value;
+  const role = v.name === "destructive" || v.name === "cancel" ? v.name : undefined;
+  const title = label !== undefined && !isT(label, "closure") ? text(label) : v.name === "cancel" ? "Cancel" : "OK";
+  const n = node("Button", role ? { title, role } : { title });
+  if (action !== undefined && action !== null) attach(n, { kind: "tap", run: () => void ctx.call(action, []) });
+  return n;
+}
+
+type Present = Extract<Mod, { m: "present" }>;
+
+function presentation(name: string, args: EvArg[], trailing: V[], ctx: Ctx): Present | null {
+  const labeled = (label: string) => args.find((a) => a.label === label)?.value;
+  const flag = bindingOf(labeled("isPresented"));
+  const item = bindingOf(labeled("item"));
+  const binding = item ?? flag;
+  if (!binding) return null;
+  const current = binding.get();
+  const shown = item ? current !== null && current !== undefined : current === true;
+  if (!shown) return null;
+  const close = () => binding.set(item ? null : false);
+  const finish = (mod: Present): Present => attach(mod, { kind: "tap", run: close });
+  const bye = labeled("onDismiss");
+  if (name === "sheet" || name === "fullScreenCover" || name === "popover") {
+    const kind = name === "sheet" ? "sheet" : name === "popover" ? "popover" : "cover";
+    const view = ctx.present(kind, trailing[0] ?? labeled("content"), item ? [current] : [], close, bye);
+    return finish({ m: "present", kind, event: "", view });
+  }
+  const kind = name === "alert" ? "alert" : "dialog";
+  const lead = args.find((a) => a.label === null)?.value;
+  const presenting = labeled("presenting");
+  const given = presenting !== undefined && presenting !== null ? [presenting] : item ? [current] : [];
+  if (lead === undefined && labeled("actions") === undefined && labeled("error") === undefined && trailing[0] !== undefined) {
+    const made = ctx.call(trailing[0], given);
+    if (made !== null && isT(made, "tuple")) {
+      const part = (label: string) => (made.labels.includes(label) ? made.items[made.labels.indexOf(label)] : undefined);
+      const listed = part("buttons");
+      const buttons = (Array.isArray(listed) ? listed : [part("primaryButton"), part("secondaryButton"), part("dismissButton")]).map((b) => legacyButton(b, ctx)).filter((b): b is ViewNode => !!b);
+      const message = part("message");
+      return finish({ m: "present", kind, event: "", title: text(part("title")), view: buttons.map((b) => closing(b, close)), ...(message !== undefined && message !== null ? { message: [node("Text", { text: text(message) })] } : {}) });
+    }
+  }
+  const failure = labeled("error");
+  const title = failure !== undefined ? ctx.failure(failure) : text(lead);
+  const visible = kind === "alert" || symName(labeled("titleVisibility"), "automatic") === "visible";
+  const actionsFn = labeled("actions") ?? trailing[0];
+  const buttons = ctx.present(kind, actionsFn, given, close, undefined).map((n) => closing(n, close));
+  const messageFn = labeled("message") ?? (labeled("actions") === undefined ? trailing[1] : trailing[0]);
+  const message = messageFn === undefined ? [] : isT(messageFn, "closure") ? ctx.build(messageFn, given) : (nodesOf(messageFn) ?? []);
+  return finish({ m: "present", kind, event: "", ...(visible && title ? { title } : {}), view: buttons, ...(message.length ? { message } : {}) });
+}
+
+function gestureMods(parts: GesturePart[]): Mod[] {
+  return parts.map((p) => attach({ m: "gesture" as const, kind: p.kind, event: "", min: p.min, duration: p.duration, count: p.count }, { kind: "set", run: (v) => p.run(v as GestureSample) }));
+}
+
+function spotOf(at: unknown): V {
+  const p = (at ?? {}) as { x?: number; y?: number };
+  return { t: "tuple", items: [new Dbl(p.x ?? 0), new Dbl(p.y ?? 0)], labels: ["x", "y"] };
 }
 
 export function sequence(v: V): V[] {
@@ -933,10 +1126,7 @@ export function sequence(v: V): V[] {
 }
 
 const IGNORED = new Set([
-  "contentTransition",
-  "matchedGeometryEffect",
   "id",
-  "zIndex",
   "accessibilityLabel",
   "accessibilityHint",
   "accessibilityIdentifier",
@@ -945,9 +1135,6 @@ const IGNORED = new Set([
   "accessibilityAddTraits",
   "accessibilityValue",
   "help",
-  "contextMenu",
-  "swipeActions",
-  "refreshable",
   "keyboardType",
   "textInputAutocapitalization",
   "autocapitalization",
@@ -961,31 +1148,19 @@ const IGNORED = new Set([
   "task",
   "onChange",
   "onReceive",
-  "sheet",
-  "fullScreenCover",
-  "popover",
-  "alert",
-  "confirmationDialog",
   "toolbarBackground",
   "toolbarColorScheme",
   "toolbarRole",
-  "navigationDestination",
-  "navigationBarBackButtonHidden",
-  "navigationBarHidden",
   "toolbarTitleDisplayMode",
   "environment",
   "environmentObject",
   "modelContainer",
   "symbolRenderingMode",
-  "symbolEffect",
-  "symbolVariant",
   "labelStyle",
-  "toggleStyle",
   "datePickerStyle",
   "progressViewStyle",
   "gaugeStyle",
   "menuStyle",
-  "tabViewStyle",
   "indexViewStyle",
   "listSectionSeparator",
   "scrollIndicators",
@@ -993,38 +1168,28 @@ const IGNORED = new Set([
   "scrollTargetBehavior",
   "scrollTargetLayout",
   "scrollPosition",
-  "safeAreaPadding",
   "statusBarHidden",
   "persistentSystemOverlays",
   "allowsHitTesting",
   "contentShape",
-  "fixedSize",
-  "layoutPriority",
-  "minimumScaleFactor",
   "truncationMode",
   "allowsTightening",
-  "kerning",
-  "tracking",
-  "baselineOffset",
+  "formStyle",
+  "previewLayout",
+  "previewDevice",
+  "previewDisplayName",
+  "previewInterfaceOrientation",
+  "manageSubscriptionsSheet",
+  "refundRequestSheet",
+  "offerCodeRedemption",
   "dynamicTypeSize",
   "sensoryFeedback",
-  "interactiveDismissDisabled",
-  "presentationDetents",
-  "presentationDragIndicator",
   "tabItemBadge",
-  "redacted",
-  "unredacted",
   "privacySensitive",
   "drawingGroup",
   "compositingGroup",
-  "blendMode",
-  "mask",
   "geometryGroup",
   "coordinateSpace",
-  "onLongPressGesture",
-  "gesture",
-  "simultaneousGesture",
-  "highPriorityGesture",
   "draggable",
   "dropDestination",
   "onDrag",
@@ -1033,20 +1198,12 @@ const IGNORED = new Set([
   "hoverEffect",
   "preferredColorSchemeIfAvailable",
   "defaultScrollAnchor",
-  "containerRelativeFrame",
-  "visualEffect",
-  "listItemTint",
-  "headerProminence",
-  "monospacedDigit",
   "multilineTextAlignmentIfAvailable",
-  "colorMultiply",
   "luminanceToAlpha",
   "flipsForRightToLeftLayoutDirection",
   "imageScaleIfAvailable",
   "foregroundStyleIfAvailable",
-  "lineHeight",
   "dynamicTypeSizeIfAvailable",
-  "scrollTransition",
   "chartXAxis",
   "chartYAxis",
   "chartYScale",
@@ -1058,14 +1215,10 @@ const IGNORED = new Set([
   "foregroundStyleBy",
   "symbolSize",
   "annotation",
-  "presentationBackground",
-  "presentationCornerRadius",
   "scrollClipDisabled",
   "scrollBounceBehavior",
   "onGeometryChange",
   "onScrollGeometryChange",
-  "phaseAnimator",
-  "keyframeAnimator",
   "springLoadingBehavior",
   "focusable",
   "focusEffectDisabled",
@@ -1079,21 +1232,16 @@ const IGNORED = new Set([
   "navigationSplitViewStyle",
   "navigationSplitViewColumnWidth",
   "tableStyle",
-  "buttonBorderShape",
-  "listRowSpacing",
-  "listSectionSpacing",
-  "contentMargins",
   "safeAreaPaddingIfAvailable",
   "textSelection",
   "privacySensitiveIfAvailable",
-  "scenePadding",
   "frameIfAvailable",
 ]);
 
 const BUTTON_STYLES = new Set(["borderedProminent", "bordered", "plain", "borderless", "automatic", "glass", "glassProminent", "custom"]);
 
 const SILENT =
-  /^(on[A-Z]|accessibility|scroll[A-Z]|presentation[A-Z]|toolbar[A-Z]|navigation[A-Z]|search[A-Z]|focus|keyboard|submit|writingTools|symbol[A-Z]|list[A-Z]|chart[A-Z]|map[A-Z]|glassEffect[A-Z]|sensory|default[A-Z]|interactive|widget|activity|handles|userActivity|defers|persistent|statusBar|grid[A-Z]|alignmentGuide|fontWidth|deleteDisabled|moveDisabled|selectionDisabled|labelsHidden|menu[A-Z]|tabBar[A-Z]|tabView[A-Z]|matched|backgroundExtension|typesetting|invalidatable|popoverTip|tip[A-Z]|textContentType|textInput|speech|dialog[A-Z]|fileDialog|inspector[A-Z]|window[A-Z]|commands|handGesture|digitalCrown|privacy|redacted|transaction|transformEffect|projectionEffect|layoutValue|safeArea[A-Z]|containerValue|preference|anchorPreference|backgroundPreferenceValue|overlayPreferenceValue|coordinateSpace|sectionActions|springLoading|dropDestination|draggable|itemProvider|exportable|importable|copyable|cuttable|pasteDestination)/;
+  /^(on[A-Z]|accessibility|scroll[A-Z]|presentation[A-Z]|toolbar[A-Z]|navigation[A-Z]|search[A-Z]|focus|keyboard|submit|writingTools|symbol[A-Z]|list[A-Z]|chart[A-Z]|map[A-Z]|glassEffect[A-Z]|sensory|default[A-Z]|interactive|widget|activity|handles|userActivity|defers|persistent|statusBar|grid[A-Z]|deleteDisabled|moveDisabled|selectionDisabled|labelsHidden|menu[A-Z]|tabBar[A-Z]|tabView[A-Z]|matched|backgroundExtension|typesetting|invalidatable|popoverTip|tip[A-Z]|textContentType|textInput|speech|dialog[A-Z]|fileDialog|inspector[A-Z]|window[A-Z]|commands|handGesture|digitalCrown|privacy|redacted|transaction|transformEffect|projectionEffect|layoutValue|safeArea[A-Z]|containerValue|preference|anchorPreference|backgroundPreferenceValue|overlayPreferenceValue|coordinateSpace|sectionActions|springLoading|dropDestination|draggable|itemProvider|exportable|importable|copyable|cuttable|pasteDestination)/;
 
 function relabel(n: ViewNode, style: string): ViewNode {
   if (n.type === "Label") return { ...n, props: { ...n.props, labelStyle: style } };
@@ -1118,9 +1266,201 @@ function degreesOf(v: V | undefined): number {
 export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailing: V[], ctx: Ctx): ViewNode[] | null {
   const first = arg(args, null);
   const labeled = (label: string) => args.find((a) => a.label === label)?.value;
+  if (nodes[0]?.type === "WidgetConfig") {
+    if (name === "supportedFamilies") return setProp(nodes, "WidgetConfig", "families", args.flatMap((a) => (Array.isArray(a.value) ? a.value : [a.value])).map((v) => symName(v, "")));
+    if (name === "contentMarginsDisabled") return setProp(nodes, "WidgetConfig", "bleed", true);
+    if (name === "configurationDisplayName") return setProp(nodes, "WidgetConfig", "name", text(first ?? ""));
+    return nodes;
+  }
   const push = (mod: Mod) => nodes.map((n) => ({ ...n, mods: [...(n.mods ?? []), mod] }));
+  const once = (mod: Mod) => (nodes.length ? nodes.map((n, i) => (i === 0 ? { ...n, mods: [...(n.mods ?? []), mod] } : n)) : [node("Group", {}, { children: [node("Color", { color: { name: "clear" } }, { mods: [{ m: "frame", width: 0, height: 0 }] })], mods: [mod] })]);
+  const sheetStyle = (style: Omit<Extract<Mod, { m: "sheetStyle" }>, "m">) => once({ m: "sheetStyle", ...style });
+  const sides = (amount: number, at: V | undefined) => {
+    const set = edges(at);
+    return { top: set.has("top") ? amount : 0, leading: set.has("leading") ? amount : 0, bottom: set.has("bottom") ? amount : 0, trailing: set.has("trailing") ? amount : 0 };
+  };
+  const barsOf = (list: EvArg[]) => {
+    const at = list.findIndex((a) => a.label === "for");
+    const names = at < 0 ? ["navigationBar"] : list.slice(at).map((a) => symName(a.value, ""));
+    return { ...(names.some((n) => /navigationBar|automatic/.test(n)) ? { nav: true } : {}), ...(names.includes("tabBar") ? { tab: true } : {}) };
+  };
   switch (name) {
+    case "kerning":
+    case "tracking":
+      return push({ m: "track", value: num(first ?? 0) });
+    case "fontWidth": {
+      const width = symName(first, "standard");
+      return push({ m: "track", value: width === "compressed" ? -1.3 : width === "condensed" ? -0.7 : width === "expanded" ? 1 : 0 });
+    }
+    case "baselineOffset":
+      return push({ m: "baseline", value: num(first ?? 0) });
+    case "monospacedDigit":
+      return push({ m: "digits" });
+    case "minimumScaleFactor":
+      return push({ m: "shrink", value: Math.max(0.05, Math.min(1, num(first ?? 1))) });
+    case "fixedSize": {
+      const x = labeled("horizontal");
+      const y = labeled("vertical");
+      return push({ m: "fixed", x: x === undefined ? y === undefined : x === true, y: y === undefined ? x === undefined : y === true });
+    }
+    case "layoutPriority":
+      return push({ m: "priority", value: num(first ?? 0) });
+    case "zIndex":
+      return push({ m: "z", value: num(first ?? 0) });
+    case "blendMode":
+      return push({ m: "blend", value: symName(first, "normal") });
+    case "colorMultiply": {
+      const c = toColor(first, ctx.scheme);
+      return c ? push({ m: "multiply", color: c }) : nodes;
+    }
+    case "redacted":
+      return push({ m: "redacted" });
+    case "unredacted":
+      return nodes.map((n) => ({ ...n, mods: n.mods?.filter((m) => m.m !== "redacted") }));
+    case "mask": {
+      const view = trailing[0] !== undefined ? ctx.build(trailing[0]) : (nodesOf(first ?? null) ?? []);
+      return view.length ? push({ m: "mask", view }) : nodes;
+    }
+    case "containerRelativeFrame": {
+      const set = edges(first);
+      const count = Math.max(1, num(labeled("count") ?? 1));
+      const span = num(labeled("span") ?? 1);
+      const gap = num(labeled("spacing") ?? 0);
+      const fn = trailing[0];
+      const measure = (axis: string) => {
+        if (fn === undefined) return { scale: span / count, plus: gap * (span - 1) - (gap * (count - 1) * span) / count };
+        const at = (size: number) => num(ctx.call(fn, [new Dbl(size), { t: "sym", name: axis }]));
+        const plus = at(0);
+        return { scale: (at(1000) - plus) / 1000, plus };
+      };
+      const mod: Extract<Mod, { m: "relative" }> = { m: "relative", alignment: symName(labeled("alignment"), "center") };
+      if (set.has("leading")) mod.x = measure("horizontal");
+      if (set.has("top")) mod.y = measure("vertical");
+      return push(mod);
+    }
+    case "safeAreaPadding":
+    case "contentMargins": {
+      const bare = isNum(first ?? null);
+      const pad = sides(num((bare ? first : arg(args, null, 1)) ?? 16), bare ? undefined : first);
+      if (name === "contentMargins" && symName(labeled("for"), "") === "scrollIndicators") return nodes;
+      return nodes.map((n) => ({ ...n, mods: [...(n.mods ?? []), /^(ScrollView|List|Form)$/.test(n.type) ? { m: "contentPad" as const, ...pad } : { m: "padding" as const, ...pad }] }));
+    }
+    case "scenePadding":
+      return push({ m: "padding", ...sides(16, first) });
+    case "listRowSpacing":
+      return push({ m: "listGap", row: num(first ?? 0) });
+    case "listSectionSpacing":
+      return push({ m: "listGap", section: isNum(first ?? null) ? num(first ?? 0) : symName(first, "default") === "compact" ? 10 : 18 });
+    case "headerProminence":
+      return symName(first, "standard") === "increased" ? push({ m: "prominent" }) : nodes;
+    case "buttonBorderShape": {
+      const args = first !== null && isT(first ?? null, "sym") ? (first as Extract<V, { t: "sym" }>).args : undefined;
+      const radius = toNumber(args?.[0]?.value);
+      return push({ m: "borderShape", value: symName(first, "automatic"), ...(radius === undefined ? {} : { radius }) });
+    }
+    case "toggleStyle":
+      return push({ m: "toggleStyle", value: symName(first, "switch") });
+    case "labelsHidden":
+      return push({ m: "labelsHidden" });
+    case "symbolVariant":
+      return push({ m: "symbolVariant", value: symName(first, "none") });
+    case "listItemTint": {
+      const c = toColor(first, ctx.scheme);
+      return c ? push({ m: "tint", color: c }) : nodes;
+    }
+    case "navigationBarHidden":
+      return first === false ? nodes : push({ m: "bars", nav: true });
+    case "navigationBarBackButtonHidden":
+      return first === false ? nodes : push({ m: "bars", back: true });
+    case "toolbarVisibility":
+      return symName(first, "automatic") === "hidden" ? push({ m: "bars", ...barsOf(args) }) : nodes;
+    case "navigationSubtitle":
+      return push({ m: "subtitle", text: text(first ?? "") });
+    case "sheet":
+    case "fullScreenCover":
+    case "popover":
+    case "alert":
+    case "confirmationDialog":
+    case "actionSheet": {
+      const mod = presentation(name === "actionSheet" ? "confirmationDialog" : name, args, trailing, ctx);
+      return mod ? once(mod) : nodes;
+    }
+    case "presentationDetents": {
+      const list = Array.isArray(first) ? first : [];
+      const detents = list.map((d): number | "medium" | "large" | { fraction: number } => {
+        if (d === null || !isT(d, "sym")) return "large";
+        const amount = num(d.args?.[0]?.value ?? 0);
+        return d.name === "height" ? amount : d.name === "fraction" ? { fraction: amount } : d.name === "medium" ? "medium" : "large";
+      });
+      return detents.length ? sheetStyle({ detents }) : nodes;
+    }
+    case "presentationDragIndicator":
+      return symName(first, "automatic") === "automatic" ? nodes : sheetStyle({ grabber: symName(first, "") === "visible" });
+    case "presentationCornerRadius":
+      return first === undefined || first === null ? nodes : sheetStyle({ radius: num(first) });
+    case "presentationBackground": {
+      if (first !== undefined && first !== null && isT(first, "sym") && MATERIALS.has(first.name)) return sheetStyle({ material: first.name.replace(/Material$/, "") });
+      const color = toColor(first, ctx.scheme);
+      return color ? sheetStyle({ color }) : nodes;
+    }
+    case "presentationCompactAdaptation":
+      return symName(first, "") === "popover" || symName(first, "") === "none" ? sheetStyle({ popover: true }) : nodes;
+    case "interactiveDismissDisabled":
+      return first === false ? nodes : sheetStyle({ locked: true });
+    case "contextMenu": {
+      const view = ctx.build(trailing[0] ?? labeled("menuItems"));
+      if (!view.length) return nodes;
+      const shown = labeled("preview");
+      return push({ m: "menu", view, ...(shown !== undefined ? { preview: ctx.build(shown) } : {}) });
+    }
+    case "swipeActions": {
+      const view = ctx.build(trailing[0] ?? labeled("content"));
+      if (!view.length) return nodes;
+      return push({ m: "swipe", edge: symName(labeled("edge"), "trailing") === "leading" ? "leading" : "trailing", full: labeled("allowsFullSwipe") !== false, view });
+    }
+    case "onDelete": {
+      const fn = labeled("perform") ?? trailing[0] ?? first;
+      if (fn === undefined || fn === null) return nodes;
+      return nodes.map((n) => {
+        const row = (n as Tagged)[ROW];
+        if (!row) return n;
+        const button = attach(node("Button", { title: "Delete", role: "destructive" }), { kind: "tap", run: () => void ctx.call(fn, [[row.index]]) });
+        return { ...n, mods: [...(n.mods ?? []), { m: "swipe" as const, edge: "trailing" as const, full: true, view: [button], remove: true }] };
+      });
+    }
+    case "onMove": {
+      const fn = labeled("perform") ?? trailing[0] ?? first;
+      if (fn === undefined || fn === null) return nodes;
+      return nodes.map((n) => {
+        const row = (n as Tagged)[ROW];
+        if (!row) return n;
+        const mod = attach({ m: "move" as const, event: "", index: row.index }, { kind: "set", run: (to) => void ctx.call(fn, [[row.index], Number(to)]) });
+        return { ...n, mods: [...(n.mods ?? []), mod] };
+      });
+    }
+    case "refreshable": {
+      const fn = trailing[0] ?? labeled("action");
+      if (fn === undefined) return nodes;
+      return nodes.map((n) => ({ ...n, mods: [...(n.mods ?? []), attach({ m: "refresh" as const, event: "" }, { kind: "tap", run: () => void ctx.call(fn, []) })] }));
+    }
+    case "gesture":
+    case "simultaneousGesture":
+    case "highPriorityGesture": {
+      const mods = gestureMods(gestureParts(first, { call: ctx.call, update: ctx.update }));
+      return mods.length ? nodes.map((n) => ({ ...n, mods: [...(n.mods ?? []), ...mods] })) : nodes;
+    }
+    case "onLongPressGesture": {
+      const fn = labeled("perform") ?? trailing[0];
+      if (fn === undefined) return nodes;
+      const pressing = labeled("onPressingChanged") ?? labeled("pressing");
+      const duration = labeled("minimumDuration");
+      const mods = gestureMods([pressPart(duration === undefined ? 0.5 : num(duration), () => void ctx.call(fn, []), pressing === undefined ? undefined : (on) => void ctx.call(pressing, [on]))]);
+      return nodes.map((n) => ({ ...n, mods: [...(n.mods ?? []), ...mods] }));
+    }
+    case "tabViewStyle":
+      return setProp(nodes, "TabView", "style", symName(first, "automatic"));
     case "toolbar": {
+      if (symName(first, "") === "hidden") return push({ m: "bars", ...barsOf(args) });
       const fn = trailing[0] ?? labeled("content");
       if (fn === undefined || !isT(fn, "closure")) return nodes;
       const items = flattenGroups(ctx.build(fn)).map((n) => (n.type === "ToolbarItem" ? { placement: String(n.props.placement ?? "automatic"), view: n.children ?? [] } : { placement: "automatic", view: [n] }));
@@ -1177,16 +1517,21 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
       const label = isNum(first) ? (num(first) > 0 ? String(num(first)) : "") : text(first);
       return label ? push({ m: "badge", text: label }) : nodes;
     }
-    case "searchable":
-      return push({ m: "search", prompt: text(labeled("prompt") ?? "Search") });
+    case "searchable": {
+      const query = bindingOf(labeled("text"));
+      const mod: Extract<Mod, { m: "search" }> = { m: "search", prompt: text(labeled("prompt") ?? "Search") };
+      if (!query) return once(mod);
+      return once(attach({ ...mod, text: text(query.get()), event: "" }, { kind: "set", run: (v) => query.set(String(v ?? "")) }));
+    }
     case "colorScheme": {
       const v = symName(first, "");
       return v === "dark" || v === "light" ? push({ m: "scheme", value: v }) : nodes;
     }
     case "containerBackground": {
-      if (trailing[0] !== undefined) return push({ m: "background", view: ctx.build(trailing[0]) });
+      const widget = symName(labeled("for") ?? null, "") === "widget" ? { widget: true } : {};
+      if (trailing[0] !== undefined) return push({ m: "background", view: ctx.build(trailing[0]), ...widget });
       const color = toColor(first, ctx.scheme);
-      return color ? push({ m: "background", color }) : nodes;
+      return color ? push({ m: "background", color, ...widget }) : nodes;
     }
     case "labelStyle":
       return nodes.map((n) => relabel(n, symName(first, "automatic")));
@@ -1349,10 +1694,29 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
       return push({ m: "animation", curve, value: value === undefined ? undefined : describe(value) });
     }
     case "transition": {
-      if (!isT(first ?? null, "sym")) return push({ m: "transition", kind: "opacity" });
-      const t = first as Extract<V, { t: "sym" }>;
-      const edge = arg(t.args ?? [], "edge") ?? arg(t.args ?? [], "from");
-      return push({ m: "transition", kind: t.name, edge: isT(edge ?? null, "sym") ? (edge as { name: string }).name : undefined });
+      if (first !== undefined && isT(first, "sym") && first.name === "asymmetric") {
+        const enter = transitionOf(arg(first.args ?? [], "insertion"));
+        const leave = transitionOf(arg(first.args ?? [], "removal"));
+        return push({ m: "transition", ...enter, leave: leave.kind, leaveEdge: leave.edge });
+      }
+      return push({ m: "transition", ...transitionOf(first) });
+    }
+    case "contentTransition": {
+      const kind = first !== undefined && isT(first, "sym") ? first.name : "identity";
+      return kind === "identity" ? nodes : push({ m: "content", kind });
+    }
+    case "matchedGeometryEffect": {
+      const id = labeled("id");
+      return id === undefined ? nodes : push({ m: "match", id: keyOf(id), source: labeled("isSource") !== false });
+    }
+    case "symbolEffect": {
+      if (first === undefined || !isT(first, "sym")) return nodes;
+      const [effect, ...style] = first.name.split(".");
+      const value = labeled("value");
+      const active = labeled("isActive");
+      const options = JSON.stringify(labeled("options") ?? null);
+      const count = /"repeat(?:Count)?"[^\d]*(\d+)/.exec(options);
+      return push({ m: "symbolEffect", effect, on: value === undefined && active !== false, ...(value === undefined ? {} : { key: keyOf(value) }), ...(count ? { repeat: Number(count[1]) } : /repeating/.test(options) ? { repeat: -1 } : {}), ...(style.includes("down") ? { down: true } : {}) });
     }
     case "offset": {
       if (isT(first ?? null, "tuple")) {
@@ -1379,8 +1743,8 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
     }
     case "lineLimit": {
       if (first === null) return nodes;
-      if (first !== undefined && isT(first, "range")) return push({ m: "lineLimit", value: first.closed ? first.hi : first.hi - 1 });
-      return isNum(first ?? null) ? push({ m: "lineLimit", value: num(first ?? 1) }) : nodes;
+      if (first !== undefined && isT(first, "range")) return push({ m: "lineLimit", value: first.closed ? first.hi : first.hi - 1, min: Math.max(0, first.lo) });
+      return isNum(first ?? null) ? push({ m: "lineLimit", value: num(first ?? 1), ...(labeled("reservesSpace") === true ? { min: num(first ?? 1) } : {}) }) : nodes;
     }
     case "buttonStyle": {
       const v = symName(first, "automatic");
@@ -1426,6 +1790,11 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
       return push({ m: "trim", from: num(labeled("from") ?? 0), to: num(labeled("to") ?? 1) });
     case "resizable":
       return push({ m: "resizable" });
+    case "renderingMode": {
+      const mode = symName(first, "");
+      if (mode !== "template" && mode !== "original") return nodes;
+      return nodes.map((n) => (n.type === "Image" && !n.props.system ? { ...n, props: { ...n.props, template: mode === "template" } } : n));
+    }
     case "scaledToFit":
       return push({ m: "aspect", mode: "fit" });
     case "scaledToFill":
@@ -1446,8 +1815,8 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
     case "tag": {
       const value = jsonOf(first ?? null);
       return nodes.map((n) => {
-        const out = { ...n, mods: [...(n.mods ?? []), { m: "tag" as const, value: value ?? "" }] };
-        Object.defineProperty(out, "__tag", { value: first ?? null, enumerable: false });
+        const out: Tagged = { ...n, mods: [...(n.mods ?? []), { m: "tag" as const, value: value ?? "" }] };
+        out[TAG] = first ?? null;
         return out;
       });
     }
@@ -1479,8 +1848,9 @@ export function applyMod(nodes: ViewNode[], name: string, args: EvArg[], trailin
     case "onTapGesture": {
       const fn = trailing[0] ?? labeled("perform");
       if (fn === undefined) return nodes;
+      const count = num(labeled("count") ?? 1);
       return nodes.map((n) => {
-        const mod = attach({ m: "onTap" as const, event: "" }, { kind: "tap", run: () => void ctx.call(fn, []) });
+        const mod = attach(count > 1 ? { m: "onTap" as const, event: "", count } : { m: "onTap" as const, event: "" }, { kind: "tap", run: (at) => void ctx.call(fn, [spotOf(at)]) });
         return { ...n, mods: [...(n.mods ?? []), mod] };
       });
     }

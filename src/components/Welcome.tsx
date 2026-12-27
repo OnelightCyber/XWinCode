@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, FolderOpen, Monitor, Plus, Search, Smartphone, Wrench, X } from "lucide-react";
+import { ArrowRight, FolderGit2, FolderOpen, Monitor, Plus, Search, Smartphone, Sparkles, Star, X } from "lucide-react";
 import logo from "../assets/logo.svg";
 import { keys, t, tn } from "../i18n";
 import { api } from "../lib/ipc";
-import { revealInExplorer } from "../lib/links";
+import { openExternal, REPO, revealInExplorer } from "../lib/links";
 import { pickFolder } from "../lib/dialogs";
 import { prettyPath, relativeTime, useAppVersion } from "../lib/format";
 import { useStore } from "../lib/store";
@@ -112,11 +112,19 @@ export function Welcome() {
           </div>
           <h1>XWinCode</h1>
           <p className="tagline">{t("welcome.tagline")}</p>
-          <span className="version-chip">{t("welcome.version", { version })}</span>
+          <div className="welcome-chips">
+            <span className="version-chip">{t("welcome.version", { version })}</span>
+            <button className="version-chip star" onClick={() => void openExternal(REPO)}>
+              <Star size={11} /> {t("star.link")}
+            </button>
+          </div>
           <div className="welcome-actions">
             <Action icon={<Plus size={17} />} title={t("welcome.newProject")} desc={t("welcome.newProjectDesc")} kbd="Ctrl+Shift+N" onClick={() => openSheet("newProject")} />
-            <Action icon={<FolderOpen size={17} />} title={t("welcome.open")} desc={t("welcome.openDesc")} kbd="Ctrl+O" onClick={() => void openProjectDialog()} />
-            <Action icon={<Wrench size={17} />} title={t("welcome.tools")} desc={t("welcome.toolsDesc")} onClick={() => openSheet("settings", "tools")} />
+            <Action icon={<Sparkles size={17} />} title={t("ai.describe.title")} desc={t("ai.describe.short")} onClick={() => openSheet("describe")} />
+            <div className="welcome-pair">
+              <Action icon={<FolderOpen size={17} />} title={t("welcome.openShort")} desc={t("welcome.openShortDesc")} onClick={() => void openProjectDialog()} />
+              <Action icon={<FolderGit2 size={17} />} title={t("clone.go")} desc={t("clone.short")} onClick={() => openSheet("clone")} />
+            </div>
           </div>
           <ToolStatus />
         </section>

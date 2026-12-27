@@ -1095,3 +1095,63 @@ struct T49_Directives: View {
         T13_ListSections()
     }
 }
+
+struct T56_LayoutText: View {
+    @State private var on = true
+    var body: some View {
+        VStack {
+            Text("tracked").tracking(3).kerning(1).baselineOffset(2).monospacedDigit()
+            Text("fixed").fixedSize().layoutPriority(1).zIndex(2).minimumScaleFactor(0.5)
+            Toggle("hidden", isOn: $on).labelsHidden().toggleStyle(.button)
+            Text("half").containerRelativeFrame(.horizontal) { size, _ in size * 0.5 }
+            Text("masked").mask(Circle()).blendMode(.multiply).colorMultiply(.red)
+            Text("skeleton").redacted(reason: .placeholder)
+        }
+    }
+}
+
+struct T57_Between: View {
+    private let calendar = Calendar.current
+    private var start: Date { calendar.date(from: DateComponents(year: 2026, month: 1, day: 30))! }
+    private var end: Date { calendar.date(from: DateComponents(year: 2027, month: 3, day: 2, hour: 5))! }
+    var body: some View {
+        let whole = calendar.dateComponents([.day], from: start, to: end)
+        let split = calendar.dateComponents([.year, .hour], from: start, to: end)
+        VStack {
+            Text("days \(whole.day ?? 0)")
+            Text("back \(calendar.dateComponents([.day], from: end, to: start).day ?? 0)")
+            Text("years \(split.year ?? 0) hours \(split.hour ?? 0)")
+        }
+    }
+}
+
+struct T58_Fields: View {
+    @State private var note = "First"
+    @State private var story = "Once"
+
+    var body: some View {
+        Form {
+            TextField("Note", text: $note, axis: .vertical)
+                .lineLimit(4...)
+            TextEditor(text: $story)
+            Text("Held")
+                .lineLimit(3, reservesSpace: true)
+            Text("Range")
+                .lineLimit(2...5)
+        }
+    }
+}
+
+struct T59_Pictures: View {
+    var body: some View {
+        VStack {
+            Image("Badge")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 60)
+            Image("Badge")
+                .renderingMode(.original)
+        }
+    }
+}

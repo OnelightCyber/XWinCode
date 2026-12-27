@@ -12,6 +12,8 @@ export async function revealInExplorer(path: string): Promise<void> {
   await revealItemInDir(path);
 }
 
+export const REPO = "https://github.com/OnelightCyber/XWinCode";
+
 export async function openExternal(url: string): Promise<void> {
   if (!isExternalUrl(url)) return;
   if (isTauri) {

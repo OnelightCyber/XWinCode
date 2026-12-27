@@ -3,6 +3,8 @@ import { t, type TKey } from "../i18n";
 import { askAboutSelection, fixWithAi } from "./ai";
 import { requestClose } from "./appWindow";
 import { clearBreakpoints, debugContinue, debugStepIn, debugStepOut, debugStepOver, runOrDebug, startDebugging, stopDebugging, toggleBreakpoint, useDebug } from "./debugger";
+import { openAssets } from "./assets";
+import { api, errorMessage } from "./ipc";
 import { useStore } from "./store";
 import type { BuildAction } from "./types";
 
@@ -18,6 +20,14 @@ export interface Command {
 
 const st = () => useStore.getState();
 const build = (a: BuildAction) => () => void st().build(a);
+
+async function syncXcode() {
+  const root = st().project?.root;
+  if (!root) return;
+  const found = await api.findProjects(root).catch(() => null);
+  if (found?.projects.length) useStore.setState({ found: { projects: found.projects, packages: [] }, sheet: "xcode" });
+  else st().toast("info", t("xc.none"));
+}
 
 function cmd(
   id: string,
@@ -48,6 +58,11 @@ export const commands: Record<string, Command> = {
   newProject: cmd("newProject", "cmd.newProject", "group.file", () => st().openSheet("newProject"), { shortcut: "Ctrl+Shift+N" }),
   newFile: cmd("newFile", "cmd.newFile", "group.file", () => window.dispatchEvent(new Event("xwc:new-file")), { shortcut: "Ctrl+N", needsProject: true }),
   openProject: cmd("openProject", "cmd.openProject", "group.file", () => void openProjectDialog(), { shortcut: "Ctrl+O" }),
+  cloneProject: cmd("cloneProject", "cmd.cloneProject", "group.file", () => st().openSheet("clone")),
+  syncXcode: cmd("syncXcode", "cmd.syncXcode", "group.file", () => void syncXcode(), { needsProject: true }),
+  addWidget: cmd("addWidget", "cmd.addWidget", "group.file", () => st().project?.kind === "iosApp" && st().openSheet("widget"), { needsProject: true }),
+  assets: cmd("assets", "cmd.assets", "group.file", () => void openAssets().catch((e) => st().toast("error", errorMessage(e))), { needsProject: true }),
+  appIcon: cmd("appIcon", "cmd.appIcon", "group.file", () => st().project?.kind === "iosApp" && st().openSheet("icon"), { needsProject: true }),
   closeProject: cmd("closeProject", "cmd.closeProject", "group.file", () => void st().closeProject(), { needsProject: true }),
   save: cmd("save", "cmd.save", "group.file", () => void st().save(st().sideFocus && st().side ? st().side! : undefined, { format: true }), { shortcut: "Ctrl+S", needsProject: true }),
   saveAll: cmd("saveAll", "cmd.saveAll", "group.file", () => void st().saveAll(), { shortcut: "Ctrl+Alt+S", needsProject: true }),
@@ -85,6 +100,8 @@ export const commands: Record<string, Command> = {
   toggleInspector: cmd("toggleInspector", "cmd.toggleInspector", "group.view", () => st().toggle("inspector"), { shortcut: "Ctrl+Alt+0" }),
   toggleAssistant: cmd("toggleAssistant", "cmd.toggleAssistant", "group.view", () => st().toggle("assistant"), { shortcut: "Ctrl+Shift+I", needsProject: true }),
   askAssistant: cmd("askAssistant", "cmd.askAssistant", "group.view", () => askAboutSelection(), { needsProject: true }),
+  describeApp: cmd("describeApp", "cmd.describeApp", "group.file", () => st().openSheet("describe")),
+  translateApp: cmd("translateApp", "cmd.translateApp", "group.product", () => st().project?.kind === "iosApp" && st().openSheet("translate"), { needsProject: true }),
   fixWithAi: cmd("fixWithAi", "cmd.fixWithAi", "group.product", () => void fixWithAi(st().diagnostics.filter((d) => d.severity === "error")), { needsProject: true }),
   library: cmd("library", "cmd.library", "group.view", () => st().openSheet("library"), { shortcut: "Ctrl+Shift+L", needsProject: true }),
   canvas: cmd("canvas", "cmd.canvas", "group.view", () => st().toggleCanvas(), { shortcut: "Ctrl+Alt+Enter", needsProject: true }),

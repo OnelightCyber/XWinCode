@@ -70,7 +70,7 @@ fn ios_platform() -> regex::Regex {
     regex::Regex::new(r#"\.iOS\(\s*(?:\.v(\d+)(?:_(\d+))?|"(\d+(?:\.\d+){0,2})")\s*\)"#).expect("static pattern")
 }
 
-fn min_ios_of(manifest: &str) -> Option<String> {
+pub(crate) fn min_ios_of(manifest: &str) -> Option<String> {
     let caps = ios_platform().captures(manifest)?;
     if let Some(text) = caps.get(3) {
         let mut parts = text.as_str().split('.');
@@ -80,7 +80,7 @@ fn min_ios_of(manifest: &str) -> Option<String> {
     Some(format!("{}.{}", caps.get(1)?.as_str(), caps.get(2).map_or("0", |m| m.as_str())))
 }
 
-fn with_min_ios(manifest: &str, version: &str) -> Option<String> {
+pub(crate) fn with_min_ios(manifest: &str, version: &str) -> Option<String> {
     let range = ios_platform().find(manifest)?.range();
     let mut out = manifest.to_string();
     out.replace_range(range, &format!(".iOS(\"{version}\")"));
@@ -95,7 +95,7 @@ fn is_permission(key: &str) -> bool {
     key.starts_with("NS") && key.ends_with("UsageDescription")
 }
 
-fn yml_get(yml: &str, key: &str) -> Option<String> {
+pub(crate) fn yml_get(yml: &str, key: &str) -> Option<String> {
     yml.lines().find_map(|l| {
         let rest = l.strip_prefix(key)?.strip_prefix(':')?;
         let v = rest.trim().trim_matches('"').trim_matches('\'').trim().to_string();
@@ -103,7 +103,7 @@ fn yml_get(yml: &str, key: &str) -> Option<String> {
     })
 }
 
-fn yml_set(yml: &str, key: &str, value: &str) -> String {
+pub(crate) fn yml_set(yml: &str, key: &str, value: &str) -> String {
     let mut found = false;
     let mut out: Vec<String> = yml
         .lines()
@@ -124,13 +124,13 @@ fn yml_set(yml: &str, key: &str, value: &str) -> String {
     s
 }
 
-fn xtool_yml(root: &Path) -> Result<(PathBuf, String), String> {
+pub(crate) fn xtool_yml(root: &Path) -> Result<(PathBuf, String), String> {
     let path = root.join("xtool.yml");
     let text = std::fs::read_to_string(&path).map_err(|_| t!("err.notIosProject"))?;
     Ok((path, text))
 }
 
-fn in_project(root: &Path, rel: &str) -> Result<PathBuf, String> {
+pub(crate) fn in_project(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let outside = || t!("err.pathOutsideProject", path = rel);
     let rel_path = Path::new(rel);
     if rel.is_empty() || !rel_path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {

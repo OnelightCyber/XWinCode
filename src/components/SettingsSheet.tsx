@@ -20,6 +20,7 @@ import {
   SquareTerminal,
   Wrench,
   X,
+  Star,
 } from "lucide-react";
 import logo from "../assets/logo.svg";
 import { keys, LANGUAGES, t, tn, type TKey } from "../i18n";
@@ -29,14 +30,13 @@ import { pickFile, pickFolder } from "../lib/dialogs";
 import { EDITOR_FONTS, editorFontFamily } from "../lib/fonts";
 import { useAppVersion } from "../lib/format";
 import { api, errorMessage } from "../lib/ipc";
-import { openExternal } from "../lib/links";
+import { openExternal, REPO } from "../lib/links";
 import { join } from "../lib/paths";
 import { useStore, type SettingsTab } from "../lib/store";
 import type { AiKeyStatus, AiProvider, Settings, ToolComponent } from "../lib/types";
 import { Seg, Select, Slider, Switch } from "./Controls";
 import { installIphoneTools } from "./DeviceConsole";
 
-const REPO = "https://github.com/OnelightCyber/XWinCode";
 
 const openUrl = openExternal;
 
@@ -750,6 +750,9 @@ const CREDITS: { name: string; what: TKey; url: string }[] = [
   { name: "xterm.js", what: "credit.xterm", url: "https://xtermjs.org" },
   { name: "Geist", what: "credit.geist", url: "https://vercel.com/font" },
   { name: "Lucide", what: "credit.lucide", url: "https://lucide.dev" },
+  { name: "Material Symbols, Framework7 Icons", what: "credit.symbols", url: "https://github.com/framework7io/framework7-icons" },
+  { name: "OpenStreetMap", what: "credit.osm", url: "https://www.openstreetmap.org/copyright" },
+  { name: "OpenAppleMacros", what: "credit.macros", url: "https://github.com/xtool-org/OpenAppleMacros" },
 ];
 
 function About() {
@@ -768,6 +771,9 @@ function About() {
             </button>
             <button className="btn small" onClick={() => void openUrl(`${REPO}/issues`)}>
               {t("set.about.issue")}
+            </button>
+            <button className="btn small ghost" onClick={() => void openUrl(REPO)}>
+              <Star size={13} /> {t("star.link")}
             </button>
           </div>
         </div>

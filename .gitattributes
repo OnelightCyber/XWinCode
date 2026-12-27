@@ -4,3 +4,6 @@
 *.bmp binary
 *.ico binary
 *.icns binary
+*.jpg binary
+*.avif binary
+*.webp binary

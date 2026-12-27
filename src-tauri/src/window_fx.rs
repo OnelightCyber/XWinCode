@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use tauri::{Manager, WebviewWindow};
@@ -72,4 +73,27 @@ pub fn system_theme() -> String {
 #[tauri::command]
 pub fn set_ui_scale(window: WebviewWindow, percent: u32) -> Result<(), String> {
     window.set_zoom(percent.clamp(80, 150) as f64 / 100.0).map_err(|e| e.to_string())
+}
+
+static RESTING: AtomicBool = AtomicBool::new(false);
+
+pub fn rest(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let hidden = window.is_minimized().unwrap_or(false);
+    if RESTING.swap(hidden, Ordering::Relaxed) == hidden {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        let _ = window.with_webview(move |view| {
+            let level = if hidden { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+            if let Ok(page) = unsafe { view.controller().CoreWebView2() }.and_then(|page| page.cast::<ICoreWebView2_19>()) {
+                let _ = unsafe { page.SetMemoryUsageTargetLevel(level) };
+            }
+        });
+    }
 }
