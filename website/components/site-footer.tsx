@@ -23,6 +23,9 @@ const columns = (release: Release) => [
     links: [
       { href: "/setup", label: "Set up for iPhone" },
       { href: "/xcode-for-windows", label: "Xcode for Windows" },
+      { href: "/ios-app-without-mac", label: "iPhone apps without a Mac" },
+      { href: "/swiftui-on-windows", label: "SwiftUI on Windows" },
+      { href: "/xcode-alternatives", label: "Xcode alternatives" },
       { href: "/#faq", label: "FAQ" },
       { href: site.issues, label: "Report an issue" },
     ],

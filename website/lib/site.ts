@@ -23,4 +23,8 @@ export const site = {
   script: "irm https://raw.githubusercontent.com/OnelightCyber/XWinCode/main/scripts/install.ps1 | iex",
 } as const;
 
-export const absolute = (path: string) => (path === "/" ? site.url : `${site.url}${path}`);
+export function absolute(path: string) {
+  const [page, hash] = path.split("#");
+  const slash = page.endsWith("/") || page.includes(".") ? "" : "/";
+  return `${site.url}${page}${slash}${hash ? `#${hash}` : ""}`;
+}
