@@ -1,46 +1,115 @@
 <p align="center">
-  <img src="assets/app-icon.svg" width="128" alt="XWinCode logo" />
+  <img src="assets/app-icon.svg" width="112" alt="XWinCode logo" />
 </p>
 
 <h1 align="center">XWinCode</h1>
 
 <p align="center">
-  <b>Xcode, for Windows.</b><br />
-  Write, build and run Swift on Windows. Build, sign and install real iPhone apps. No Mac required.
+  <b>Make iPhone apps on Windows. No Mac.</b><br />
+  Write SwiftUI, see it live as you type, and run it on your own iPhone. One app.<br />
+  Free and open source. Not Apple's Xcode, and not a copy of it.
 </p>
 
 <p align="center">
-  <a href="https://github.com/OnelightCyber/XWinCode/releases/latest"><img src="https://img.shields.io/github/v/release/OnelightCyber/XWinCode?style=flat-square&color=111111&label=release" alt="Latest release" /></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-111111?style=flat-square" alt="Windows 10 and 11" />
-  <img src="https://img.shields.io/badge/Swift-6-111111?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
-  <img src="https://img.shields.io/badge/iOS-17%2B-111111?style=flat-square&logo=apple&logoColor=white" alt="iOS 17 and later" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square" alt="GPL-3.0 license" /></a>
+  <a href="https://github.com/OnelightCyber/XWinCode/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0A84FF?style=for-the-badge" alt="Download for Windows" /></a>
+  &nbsp;
+  <a href="https://onelightcyber.github.io/XWinCode/"><img src="https://img.shields.io/badge/Website-6E6E73?style=for-the-badge" alt="Website" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/OnelightCyber/XWinCode/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://onelightcyber.github.io/XWinCode/"><b>Website</b></a>
-  &nbsp;·&nbsp;
-  <a href="#set-up-everything-in-one-line"><b>One-line setup</b></a>
-  &nbsp;·&nbsp;
-  <a href="#features"><b>Features</b></a>
-  &nbsp;·&nbsp;
-  <a href="#build-from-source"><b>Build from source</b></a>
+  <a href="https://github.com/OnelightCyber/XWinCode/releases/latest"><img src="https://img.shields.io/github/v/release/OnelightCyber/XWinCode?style=flat-square&color=6E6E73&label=release" alt="Latest release" /></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6E6E73?style=flat-square" alt="Windows 10 and 11" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-6E6E73?style=flat-square" alt="GPL-3.0 license" /></a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png" />
-  <img src="docs/screenshot-dark.png" alt="XWinCode editing a SwiftUI app, with the build log and the live iPhone console" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png" />
+  <img src="docs/hero-dark.png" alt="XWinCode on Windows: SwiftUI code on the left, the live preview of the app on an iPhone 18 Pro on the right" />
 </picture>
+
+> [!TIP]
+> XWinCode is made by one person. If it helps you, [a star](https://github.com/OnelightCyber/XWinCode) helps other people find it.
+
+## Coming in 3.0: a real iPhone, in a window
+
+<table>
+  <tr>
+    <td width="34%" align="center"><img src="docs/ios-27.png" width="230" alt="The lock screen of iOS 27, running on a Windows PC in the development version of XWinCode" /></td>
+    <td>
+      <h3>This is iOS 27, running on a Windows PC.</h3>
+      <p>Not a drawing, not a simulator: Apple's real system, with its real SwiftUI, in a window of XWinCode. The picture was taken on the development version.</p>
+      <ul>
+        <li><b>No iPhone needed.</b> Try your app on a real iOS, even if you do not own one.</li>
+        <li><b>Use it like a phone.</b> Tap, scroll and type with your mouse and keyboard.</li>
+        <li><b>Straight from Apple.</b> Each PC downloads iOS from Apple's servers. XWinCode never ships it.</li>
+      </ul>
+      <p><b>Not in the current release yet.</b> It needs Windows 11, an NVIDIA graphics card and, today, about 10 GB of free memory. It has only been tried on one PC so far. The App Store, iCloud and Apple ID sign-in do not work on it.</p>
+      <p>To know when it is out: <b>Watch → Custom → Releases</b>, at the top of this page.</p>
+    </td>
+  </tr>
+</table>
+
+## Why XWinCode
+
+Apple only makes Xcode for the Mac. XWinCode brings the same way of working to a Windows PC: one window to write the code, see the app, build it and send it to your phone.
+
+<table>
+  <tr>
+    <td width="30%"><b>See your app as you type</b></td>
+    <td>A live SwiftUI preview with 32 iPhones, 6 iPads and 5 Apple Watches. It reacts to clicks, plays animations and makes real network requests.</td>
+  </tr>
+  <tr>
+    <td width="30%"><b>Run it on your iPhone</b></td>
+    <td>Press <code>Ctrl+R</code>: the app is built, signed with your Apple ID and installed, over USB or Wi-Fi.</td>
+  </tr>
+  <tr>
+    <td width="30%"><b>Follow what happens on the phone</b></td>
+    <td>The live console of the plugged-in iPhone, filtered to your app. A debugger with breakpoints and variables is there too, as a beta.</td>
+  </tr>
+  <tr>
+    <td width="30%"><b>Open what you already have</b></td>
+    <td>Open an <code>.xcodeproj</code>, or paste a GitHub link. The original project is never modified.</td>
+  </tr>
+  <tr>
+    <td width="30%"><b>Describe an app, get an app</b></td>
+    <td>The assistant writes the code, builds it and checks the preview, with Claude, OpenAI, Gemini, a local model and others.</td>
+  </tr>
+  <tr>
+    <td width="30%"><b>Nothing to pay, nothing to sign up for</b></td>
+    <td>A free Apple ID is enough. No XWinCode account, no telemetry.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/canvas-demo.gif" alt="The live preview: toggles and a text field react as you click and type, variants show light and dark and three screen sizes, and selection mode jumps from a view to its code" />
+</p>
 
 ## Get started
 
-1. **Download** `XWinCode_x.y.z_x64-setup.exe` from the [latest release](https://github.com/OnelightCyber/XWinCode/releases/latest) and run it. It installs for your user only (no administrator rights), puts **XWinCode on your desktop** and in the Start menu, and keeps itself up to date. The installer is not code-signed yet, so SmartScreen may warn you the first time: **More info → Run anyway**.
-2. **Install the toolchains.** Open **Settings → Tools & SDKs**: XWinCode checks Swift, the Visual Studio Build Tools, WSL, xtool, the iOS SDK and your Apple account, and installs whatever is missing in one click. Or let the setup script do everything at once.
+**1. Install XWinCode.** [Download the installer](https://github.com/OnelightCyber/XWinCode/releases/latest), or use winget:
 
-### Set up everything in one line
+```powershell
+winget install OnelightCyber.XWinCode
+```
+
+It installs for your user only, without administrator rights, and keeps itself up to date. The installer is not code-signed yet, so Windows may warn you the first time: choose **More info → Run anyway**.
+
+**2. Install the tools.** Open **Settings → Tools & SDKs**. XWinCode checks what is missing (Swift, WSL, xtool, the iOS SDK, your Apple account) and installs it for you.
+
+**3. Create a project and press `Ctrl+R`.** Plug in your iPhone with **Developer Mode** on, choose it as the destination, and your app opens on it.
+
+Step-by-step guide: [Set up XWinCode](https://onelightcyber.github.io/XWinCode/setup/).
+
+> [!IMPORTANT]
+> The iOS SDK comes from the `Xcode.xip` you download from Apple. Apple's agreement only allows its use on Apple-branded computers: read it before you start.
+
+**Stuck during the setup?** [Tell me where it stopped](https://github.com/OnelightCyber/XWinCode/issues/new/choose). One sentence and a screenshot are enough, and it helps the next person too.
+
+<details>
+<summary><b>Set up everything in one line</b></summary>
+
+<br />
 
 Open PowerShell and run:
 
@@ -66,27 +135,21 @@ Options: `-Yes` (accept every default), `-SkipWindowsToolchain`, `-SkipIos`, `-S
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/OnelightCyber/XWinCode/main/scripts/install.ps1))) -Xip "$HOME\Downloads\Xcode.xip"
 ```
 
+</details>
+
+## Good to know first
+
+- **Free Apple ID:** Apple makes these apps stop after 7 days. XWinCode warns you before, and reinstalls them in one click.
+- **App Store:** XWinCode exports an `.ipa` file, but does not send it to Apple yet. Publishing also needs Apple's paid developer program.
+- **The preview is a drawing:** it runs your code in a built-in interpreter, so some views differ from the real iPhone. "Live on iPhone" shows the same screen with Apple's own SwiftUI on your phone.
+- **Still needs a Mac:** storyboards and Core Data models.
+- **Apple's license:** the Xcode and Apple SDKs agreement only allows their use on Apple-branded computers. XWinCode ships no Apple software: you download `Xcode.xip` yourself. Make that call knowingly.
+
 ## Features
 
-**Editor**
-- **Monaco** with a monochrome or Xcode theme, tabs, minimap, a jump bar that follows the symbol under the cursor, Quick Open (`Ctrl+P`) and the Command Palette (`Ctrl+Shift+P`).
-- **SourceKit-LSP**: completion, hover help, go to definition, rename and live diagnostics. WSL warms up in the background at launch, so it is ready when you are.
-- **Format on save** with SourceKit-LSP, and **search and replace** across the whole project (`Ctrl+Shift+F`), with whole words and regular expressions.
-- **Split editor** (`Ctrl+\`): the same file or another one side by side. Quick Open also finds types and functions across the project.
-- **Images** open in a viewer, and new files start from a template: SwiftUI view with its preview, Swift file, observable model.
-- **SwiftUI Library** (`Ctrl+Shift+L`): about sixty views, modifiers and snippets, inserted with tab stops.
-- **Local history**: every save keeps a snapshot you can compare and restore. A task list gathers the `TODO:`, `FIXME:` and `MARK:` comments, tabs come back with the project, and every shortcut can be changed.
+<details>
+<summary><b>Live preview (Canvas)</b></summary>
 
-**AI assistant**
-- **Ask about your code** (`Ctrl+Shift+I`): the assistant reads and searches the project, then proposes edits you review as a diff before applying them. "Fix with AI" on build errors.
-- **Ten providers**: Claude, OpenAI, Gemini, Mistral, DeepSeek, Grok, Groq, OpenRouter, a local model with Ollama or LM Studio, or any OpenAI-compatible server. Keys are encrypted with Windows DPAPI.
-
-**Source control**
-- **Git built in** (`Ctrl+2`): stage, commit, switch or create branches, fetch, pull and push, and browse the history.
-- **Changes at a glance**: a letter on changed files in the navigator, colored bars in the editor gutter, and a side-by-side comparison with the last commit where each change can be reverted.
-- **Inline blame** on the current line, and **stash** to put changes aside and bring them back.
-
-**Canvas**
 - **Live SwiftUI preview** (`Ctrl+Alt+Enter`) next to the code, redrawn as you type. A built-in Swift interpreter runs your views, `#Preview` blocks and `PreviewProvider`s, with `@State`, bindings, `@Observable` models, navigation, tabs, lists, forms and controls that respond to clicks.
 - **32 iPhones, 6 iPads and 5 Apple Watches**, from iPhone 11 to iPhone 18 Pro Max and the foldable iPhone Duo: real screen sizes, safe areas, Dynamic Island or notch, portrait or landscape, light and dark, every Dynamic Type size. Each model comes with a frame-time estimate against its chip and refresh rate.
 - **Your whole project**: views, models, themes and colors from every file are used, and files changed outside the editor are picked up. Swift Charts, `Path`, custom shapes, `Canvas`, gradients, Liquid Glass and toolbars are drawn.
@@ -97,24 +160,28 @@ Options: `-Yes` (accept every default), `-SkipWindowsToolchain`, `-SkipIos`, `-S
 - **Network**: the preview makes the real requests of your app. See each one with its response, and try a slow connection, no connection or a server error.
 - **View tree and state**: browse the views of the preview, and change its `@State` values to see every case without touching the code. Preview the app in any language of your `.xcstrings` catalog.
 
-<p align="center">
-  <img src="docs/canvas-demo.gif" alt="The Canvas: toggles and a text field react as you click and type, variants show light and dark and three screen sizes, and selection mode jumps from a view to its code" />
-</p>
+</details>
 
-**Build, run and debug**
+<details>
+<summary><b>Build, run and debug</b></summary>
+
+- **iPhone apps**: built, signed and installed by [xtool](https://github.com/xtool-org/xtool) in WSL, over USB or Wi-Fi.
 - **Windows programs**: Swift packages built with the official toolchain (`swift build`, `run`, `test`). Errors land in the editor, progress is live, and the console takes standard input.
-- **Debugger** for Windows programs and for apps on a plugged-in iPhone (iOS 17 or later), built on LLDB: breakpoints in the gutter (`F9`), conditional breakpoints and logpoints, watch expressions, variables, call stack, Continue (`F5`), Step Over (`F10`), Step Into (`F11`) and Step Out (`Shift+F11`).
+- **Debugger** for Windows programs, built on LLDB. It also connects to apps on a plugged-in iPhone (iOS 17 or later), but that part is a **beta**: it was only tested against a simulated iPhone so far. You get breakpoints in the gutter (`F9`), conditional breakpoints and logpoints, watch expressions, variables, call stack, Continue (`F5`), Step Over (`F10`), Step Into (`F11`) and Step Out (`Shift+F11`).
 - **Test navigator** (`Ctrl+6`): XCTest and swift-testing tests, run all of them, a suite or a single test, with pass, fail and duration.
 - **Swift packages**: add a dependency from its URL with a version rule, remove it, resolve or update, and see every resolved version.
-- **iPhone apps**: built, signed and installed by [xtool](https://github.com/xtool-org/xtool) in WSL, over USB or Wi-Fi.
 - **Project templates**: iPhone app, app with tabs, saved data with SwiftData, web API, Windows command-line tool, library with tests.
-- **Xcode projects**: open a `.xcodeproj` and XWinCode prepares it for Windows without modifying it, with its packages at their pinned versions, colors, images, translations and extensions. Storyboards and Core Data models still need a Mac.
+- **Xcode projects**: open a `.xcodeproj` and XWinCode prepares it for Windows without modifying it, with its packages at their pinned versions, colors, images, translations and extensions.
 - **Asset catalogs**: edit colors and images, draw an app icon from a symbol or letters, and use them in the app as in Xcode. SVG images are converted to PNG in one click.
 - **Clone from GitHub**: paste a link, and the project opens when the download ends.
-- **Widgets**: add one from the File menu with three designs to start from, and see it on the Home Screen in the Canvas.
+- **Widgets**: add one from the File menu with three designs to start from, and see it on the Home Screen in the Canvas. **Beta**: widgets build and get signed, but were not tried on a real iPhone yet.
 - **Project settings**: bundle ID, display name, version and build, app icon (drop any image, it is cropped to 1024 × 1024), privacy permissions, minimum iOS version, devices, orientations, capabilities (HealthKit, App Groups, push…) and background modes, without touching `Info.plist` or the entitlements file by hand.
 
-**iPhone**
+</details>
+
+<details>
+<summary><b>iPhone</b></summary>
+
 - **Native detection** over usbmuxd and lockdown, with no extra tool on Windows.
 - **Windows → WSL bridge** for usbmuxd through WSL interop: no usbipd, no open network port, no firewall rule.
 - **iPhone console** (`Ctrl+Shift+C`): live device logs, filtered to your app or not.
@@ -122,43 +189,85 @@ Options: `-Yes` (accept every default), `-SkipWindowsToolchain`, `-SkipIos`, `-S
 - **Take Screenshot**: the whole iPhone screen at full resolution, saved in Pictures › XWinCode, on iOS 17 and later too. XWinCode downloads [go-ios](https://github.com/danielpaulus/go-ios) the first time, checks it against its SHA-256 and runs it without administrator rights.
 - **7-day reminder**: apps signed with a free Apple ID stop working after seven days. XWinCode tells you before they expire and reinstalls them in one click.
 
-**Everywhere**
+</details>
+
+<details>
+<summary><b>Editor</b></summary>
+
+- **Monaco** with a monochrome or Xcode theme, tabs, minimap, a jump bar that follows the symbol under the cursor, Quick Open (`Ctrl+P`) and the Command Palette (`Ctrl+Shift+P`).
+- **SourceKit-LSP**: completion, hover help, go to definition, rename and live diagnostics. WSL warms up in the background at launch, so it is ready when you are.
+- **Format on save** with SourceKit-LSP, and **search and replace** across the whole project (`Ctrl+Shift+F`), with whole words and regular expressions.
+- **Split editor** (`Ctrl+\`): the same file or another one side by side. Quick Open also finds types and functions across the project.
+- **Images** open in a viewer, and new files start from a template: SwiftUI view with its preview, Swift file, observable model.
+- **SwiftUI Library** (`Ctrl+Shift+L`): about sixty views, modifiers and snippets, inserted with tab stops.
+- **Local history**: every save keeps a snapshot you can compare and restore. A task list gathers the `TODO:`, `FIXME:` and `MARK:` comments, tabs come back with the project, and every shortcut can be changed.
+
+</details>
+
+<details>
+<summary><b>AI assistant</b></summary>
+
+- **Ask about your code** (`Ctrl+Shift+I`): the assistant reads and searches the project, then proposes edits you review as a diff before applying them. "Fix with AI" on build errors.
+- **Describe an app**: the assistant writes it, builds it and opens its preview.
+- **Autopilot**: the assistant builds the project, runs the tests, looks at the preview and corrects what it finds, with undo for each file or for everything.
+- **Translate an app** into several languages from one sheet.
+- **Ten providers**: Claude, OpenAI, Gemini, Mistral, DeepSeek, Grok, Groq, OpenRouter, a local model with Ollama or LM Studio, or any OpenAI-compatible server. Keys are encrypted with Windows DPAPI.
+
+</details>
+
+<details>
+<summary><b>Source control</b></summary>
+
+- **Git built in** (`Ctrl+2`): stage, commit, switch or create branches, fetch, pull and push, and browse the history.
+- **Changes at a glance**: a letter on changed files in the navigator, colored bars in the editor gutter, and a side-by-side comparison with the last commit where each change can be reverted.
+- **Inline blame** on the current line, and **stash** to put changes aside and bring them back.
+
+</details>
+
+<details>
+<summary><b>Look, languages and security</b></summary>
+
 - **Liquid glass, in monochrome**: an Xcode 26 style toolbar, glass panels over Mica, Mica Alt or Acrylic, light and dark themes that follow Windows, and a build HUD.
 - **Integrated terminal** (ConPTY): PowerShell, Command Prompt or WSL.
 - **8 languages**: English, Français, Español, Deutsch, Português (Brasil), Italiano, 简体中文, 日本語. XWinCode follows the Windows language until you pick one.
 - **Automatic updates**, signed, straight from GitHub Releases.
 - **Secure by default**: Restricted Mode for projects you have not trusted yet, strict Content Security Policy, signed and version-bound updates, no open network port, and your Apple ID password never passes through XWinCode. See [SECURITY.md](SECURITY.md).
 
+</details>
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/welcome.png" alt="Welcome window with recent projects and toolchain status" /></td>
+    <td width="50%"><img src="docs/welcome.png" alt="Welcome window: new project, describe your app, open or clone" /></td>
     <td width="50%"><img src="docs/library.png" alt="SwiftUI Library with views, modifiers and snippets" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>Welcome window: recent projects and toolchain status at a glance</sub></td>
+    <td align="center"><sub>Start from a template, a description, an Xcode project or a GitHub link</sub></td>
     <td align="center"><sub>SwiftUI Library: drop views and modifiers right at the cursor</sub></td>
   </tr>
 </table>
 
 ## How it works
 
-| Target | Toolchain |
-| --- | --- |
-| Windows program | Official Swift for Windows (swift.org), with MSVC and the Windows SDK |
-| iPhone app | xtool in WSL, Swift for Linux, the iOS SDK extracted from `Xcode.xip`, signing with your Apple ID |
-| Device | Apple Mobile Device service (Apple Devices app), relayed into WSL by `socat` and `xwincode.exe --usbmux-stdio` |
+Apple only ships its iOS tools for macOS. Outside a Mac, the one open-source toolchain that works is [xtool](https://github.com/xtool-org/xtool), on Linux: hence WSL, which XWinCode sets up and drives for you.
 
-Apple only ships its iOS tools for macOS. Outside a Mac, the one open-source toolchain that works is xtool, on Linux: hence WSL. There is no iOS Simulator outside macOS, so XWinCode brings its own preview: the Canvas runs your SwiftUI code in a built-in interpreter and draws an approximation of it, and Live on iPhone sends the same view tree to the XWinCode Preview app, which draws it with the real SwiftUI on your device.
+| You build | XWinCode uses |
+| --- | --- |
+| An iPhone app | xtool in WSL, Swift for Linux, the iOS SDK extracted from `Xcode.xip`, signing with your Apple ID |
+| A Windows program | Official Swift for Windows (swift.org), with MSVC and the Windows SDK |
+| The link to your iPhone | Apple Mobile Device service (Apple Devices app), relayed into WSL by `socat` and `xwincode.exe --usbmux-stdio` |
 
 ## Requirements
 
 - Windows 10 (build 19041 or later) or Windows 11, x64
-- For Windows programs: Swift for Windows and the Visual Studio Build Tools with the C++ tools and the Windows SDK
-- For iPhone apps: WSL 2 with Ubuntu, Swift for Linux ([swiftly](https://www.swift.org/install/linux/)), [xtool](https://github.com/xtool-org/xtool/releases), `Xcode.xip` from [developer.apple.com](https://developer.apple.com/download/all/?q=Xcode), the **Apple Devices** app, and **Developer Mode** turned on on the iPhone
+- **For iPhone apps:** WSL 2 with Ubuntu, Swift for Linux ([swiftly](https://www.swift.org/install/linux/)), [xtool](https://github.com/xtool-org/xtool/releases), `Xcode.xip` from [developer.apple.com](https://developer.apple.com/download/all/?q=Xcode), the **Apple Devices** app, and **Developer Mode** turned on on the iPhone
+- **For Windows programs:** Swift for Windows and the Visual Studio Build Tools with the C++ tools and the Windows SDK
 
 The setup script and **Settings → Tools & SDKs** take care of all of it.
 
-## Keyboard shortcuts
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
+
+<br />
 
 | Action | Shortcut |
 | --- | --- |
@@ -185,7 +294,24 @@ The setup script and **Settings → Tools & SDKs** take care of all of it.
 | Settings | `Ctrl+,` |
 | Navigator / Debug Area / Inspector | `Ctrl+0` / `Ctrl+Shift+Y` / `Ctrl+Alt+0` |
 
-## Build from source
+</details>
+
+## Privacy
+
+XWinCode has no account, no telemetry and no server of its own. It goes online for:
+
+- **Updates and tools**: GitHub Releases, and the tools you install from Settings. Files XWinCode downloads by itself (go-ios, OpenAppleMacros) are checked against a SHA-256 written in the app.
+- **The Canvas**: the requests your own code makes, and map tiles from OpenStreetMap when a view shows a `Map`.
+- **The AI assistant**, once you set up a provider: your messages, the files it reads and, in Autopilot, pictures of the Canvas go to the provider you chose. With Ollama or LM Studio they stay on your PC.
+
+## Contributing
+
+Bug reports, ideas, translations and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the checks to run and the code style, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for how we treat each other. Found a security issue? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
+<details>
+<summary><b>Build from source</b></summary>
+
+<br />
 
 You need [Node.js](https://nodejs.org) 20 or later, [Rust](https://rustup.rs) (stable, MSVC) and the Visual Studio C++ Build Tools.
 
@@ -199,6 +325,13 @@ npm run tauri build    # installer in src-tauri/target/release/bundle/nsis
 ```
 
 Stack: [Tauri 2](https://tauri.app) (Rust), React 19, TypeScript, Monaco Editor, xterm.js.
+
+</details>
+
+<details>
+<summary><b>Where the code is</b></summary>
+
+<br />
 
 ```
 src/                  React interface
@@ -236,7 +369,12 @@ scripts/
   publish-release.mjs draft release and update manifest (CI)
 ```
 
-## Releases and updates
+</details>
+
+<details>
+<summary><b>Releases and updates</b></summary>
+
+<br />
 
 Write what changed under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), commit, then run:
 
@@ -248,7 +386,12 @@ The script turns `Unreleased` into the `0.2.0` section, bumps the version everyw
 
 For a fork, generate your own signing key with `npx tauri signer generate`, put the public key in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), and add the private key and its password as the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets.
 
-## Translations
+</details>
+
+<details>
+<summary><b>Add a language</b></summary>
+
+<br />
 
 Every string lives in `src/i18n/locales/<language>.json`, one flat file per language, read by both the interface and the Rust backend. English is the reference: a missing key falls back to English.
 
@@ -260,19 +403,7 @@ To add a language:
 
 Fixes to existing translations are just as welcome.
 
-## Contributing
-
-Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the checks to run and the code style, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for how we treat each other.
-
-Found a security issue? Please report it privately, as described in [SECURITY.md](SECURITY.md).
-
-## What goes over the network
-
-XWinCode has no account, no telemetry and no server of its own. It goes online for:
-
-- **Updates and tools**: GitHub Releases, and the tools you install from Settings. Files XWinCode downloads by itself (go-ios, OpenAppleMacros) are checked against a SHA-256 written in the app.
-- **The Canvas**: the requests your own code makes, and map tiles from OpenStreetMap when a view shows a `Map`.
-- **The AI assistant**, once you set up a provider: your messages, the files it reads and, in Autopilot, pictures of the Canvas go to the provider you chose. With Ollama or LM Studio they stay on your PC.
+</details>
 
 ## Third-party work
 
@@ -284,9 +415,7 @@ XWinCode is free software, released under the [GNU General Public License, versi
 
 The website in [`website/`](website) is the exception: it is under the [Mozilla Public License 2.0](website/LICENSE).
 
-## Apple software
-
-XWinCode does not contain or distribute any Apple software: the iOS SDK is extracted from the `Xcode.xip` that you download yourself with your own Apple ID. The Xcode and Apple SDKs license agreement only allows their use on Apple-branded computers. Make that call knowingly.
+XWinCode does not contain or distribute any Apple software: the iOS SDK is extracted from the `Xcode.xip` that you download yourself with your own Apple ID.
 
 ---
 
